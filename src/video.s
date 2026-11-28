@@ -1,0 +1,288 @@
+; video.s -- 40x25 text screen, direct to screen RAM (no KERNAL).
+; Lower-case character set. Text is ASCII; converted to screen codes here.
+.include "../inc/hw.inc"
+
+.export vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_goto, vid_clrline
+.export vid_dec8
+.exportzp vid_row, vid_col, vid_color, vid_top, vid_rev
+
+.segment "ZEROPAGE"
+vid_row:   .res 1
+vid_col:   .res 1
+vid_color: .res 1
+vid_top:   .res 1       ; first scrolling row
+vid_rev:   .res 1       ; $80 = print in reverse video, 0 = normal
+p1:        .res 2
+sp:        .res 2       ; scroll src
+dp:        .res 2       ; scroll dst
+tmp:       .res 1
+tmp2:      .res 1
+tmp3:      .res 1
+
+.segment "CODE"
+
+vid_init:
+        lda #$17                ; screen at $0400, lower-case chars
+        sta VIC_D018
+        lda #$1B                ; text mode, 25 rows, display on
+        sta VIC_D011
+        lda #$C8                ; 40 columns (bit3), no multicolour, no scroll
+        sta VIC_D016
+        lda #0
+        sta VIC_BORDER
+        sta VIC_BG
+        lda #1
+        sta vid_color
+        lda #0
+        sta vid_top
+        sta vid_rev
+        ; fall through
+vid_cls:
+        lda #<SCREEN
+        sta dp
+        lda #>SCREEN
+        sta dp+1
+        lda #<COLORRAM
+        sta sp
+        lda #>COLORRAM
+        sta sp+1
+        ldx #4                  ; 4 pages cover 1000 bytes (+24 spare)
+        ldy #0
+@l:     lda #$20
+        sta (dp),y
+        lda vid_color
+        sta (sp),y
+        iny
+        bne @l
+        inc dp+1
+        inc sp+1
+        dex
+        bne @l
+        lda #0
+        sta vid_row
+        sta vid_col
+        rts
+
+; A=col X=row
+vid_goto:
+        sta vid_col
+        stx vid_row
+        rts
+
+; dp -> screen address of (vid_row, 0), sp -> colour RAM address
+calc_addr:
+        ldx vid_row
+        lda rowlo,x
+        sta dp
+        sta sp
+        lda rowhi,x
+        sta dp+1
+        clc
+        adc #>(COLORRAM-SCREEN)
+        sta sp+1
+        rts
+
+rowlo:  .repeat 25, i
+        .byte <(SCREEN + i*40)
+        .endrepeat
+rowhi:  .repeat 25, i
+        .byte >(SCREEN + i*40)
+        .endrepeat
+
+; clear the current line from the cursor column
+vid_clrline:
+        jsr calc_addr
+        ldy vid_col
+@l:     lda #$20
+        sta (dp),y
+        lda vid_color
+        sta (sp),y
+        iny
+        cpy #40
+        bne @l
+        rts
+
+vid_nl:
+        lda #0
+        sta vid_col
+        inc vid_row
+        lda vid_row
+        cmp #23
+        bcc @ok
+        jsr scroll
+        lda #22
+        sta vid_row
+@ok:    rts
+
+; Scroll the content area, leaving rows 23 and 24 untouched.
+scroll:
+        lda p1
+        pha
+        lda p1+1
+        pha
+        lda vid_row
+        pha
+        lda vid_top
+        sta vid_row
+@r:     jsr calc_addr           ; dp,sp = row
+        lda dp
+        clc
+        adc #40
+        sta p1
+        lda dp+1
+        adc #0
+        sta p1+1
+        ldy #0
+@c:     lda (p1),y
+        sta (dp),y
+        iny
+        cpy #40
+        bne @c
+        ; colour RAM
+        lda sp
+        clc
+        adc #40
+        sta p1
+        lda sp+1
+        adc #0
+        sta p1+1
+        ldy #0
+@k:     lda (p1),y
+        sta (sp),y
+        iny
+        cpy #40
+        bne @k
+        inc vid_row
+        lda vid_row
+        cmp #22
+        bne @r
+        lda #0
+        sta vid_col
+        jsr vid_clrline
+        pla
+        sta vid_row
+        pla
+        sta p1+1
+        pla
+        sta p1
+        rts
+
+; print one ASCII char in A; $0D = newline. Preserves X,Y.
+vid_putc:
+        sta tmp
+        txa
+        pha
+        tya
+        pha
+        lda tmp
+        cmp #$0D
+        beq @nl
+        cmp #$61
+        bcc :+
+        cmp #$7B
+        bcs :+
+        sbc #$5F                ; 'a'..'z' -> 1..26 (carry is clear here: A-$5F-1)
+        jmp @put
+:       cmp #$40
+        bne @put
+        lda #0
+@put:   sta tmp
+        jsr calc_addr
+        ldy vid_col
+        lda tmp
+        ora vid_rev
+        sta (dp),y
+        lda vid_color
+        sta (sp),y
+        inc vid_col
+        lda vid_col
+        cmp #40
+        bcc @done
+        jsr vid_nl
+        jmp @done
+@nl:    jsr vid_nl
+@done:  pla
+        tay
+        pla
+        tax
+        rts
+
+; print the zero-terminated string following the JSR
+vid_pstr:
+        pla
+        sta p1
+        pla
+        sta p1+1
+@l:     inc p1
+        bne :+
+        inc p1+1
+:       ldy #0
+        lda (p1),y
+        beq @end
+        jsr vid_putc
+        jmp @l
+@end:   lda p1+1
+        pha
+        lda p1
+        pha
+        rts
+
+vid_hex:
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        jsr @nib
+        pla
+        and #$0F
+@nib:   cmp #10
+        bcc :+
+        adc #6                  ; carry set: +7 -> 'A'..
+:       adc #$30
+        jmp vid_putc
+
+; print A as decimal 0-255, no leading zeros. Preserves X and Y.
+vid_dec8:
+        sta tmp3
+        txa
+        pha
+        tya
+        pha
+        lda tmp3
+        ldx #0
+        stx tmp2                ; "printed a digit" flag
+        ldy #'0'-1
+@h:     iny
+        sec
+        sbc #100
+        bcs @h
+        adc #100
+        pha
+        cpy #'0'
+        beq @t
+        tya
+        jsr vid_putc
+        inc tmp2
+@t:     pla
+        ldy #'0'-1
+@u:     iny
+        sec
+        sbc #10
+        bcs @u
+        adc #10
+        pha
+        cpy #'0'
+        bne @pt
+        lda tmp2
+        beq @o
+@pt:    tya
+        jsr vid_putc
+@o:     pla
+        ora #'0'
+        jsr vid_putc
+        pla
+        tay
+        pla
+        tax
+        rts
