@@ -26,6 +26,20 @@ drive and KERNAL ROMs to learn the protocols.
 
 Released under the [MIT License](LICENSE).
 
+<p align="center">
+  <img src="screenshots/menu.png" alt="The main menu" width="30%">
+  <img src="screenshots/baseline.png" alt="Baseline tests" width="30%">
+  <img src="screenshots/speed.png" alt="Speed test" width="30%">
+</p>
+<p align="center">
+  <img src="screenshots/alignment.png" alt="Alignment check" width="30%">
+  <img src="screenshots/directory.png" alt="Directory" width="30%">
+  <img src="screenshots/viewer.png" alt="Sector viewer" width="30%">
+</p>
+
+The pictures in `screenshots/` come from real runs in VICE with the real 1541 ROM
+(`python3 tools/screenshots.py`).
+
 ## Requirements and build
 
 - cc65 (`ca65`, `ld65`); set `CC65_HOME` if it is not at `~/retro/emulators/cc65`.
@@ -255,8 +269,10 @@ src/        C64 side (ca65): main, sector, fileperf, headmanual, reverse, speed,
             iec, drv, video, keys, c64test, rpm_math, easyboot; refs.inc (generated)
 drive/      payloads that run inside the drive, and shared capture/decoder includes
 inc/        shared constants (hw.inc for the C64, drive.inc for drive RAM)
-tools/      mkeasy.py (CRT packaging), mkrefs.py (ROM checksum table)
+tools/      mkeasy.py (CRT packaging), mkrefs.py (ROM checksum table),
+            screenshots.py (README pictures from VICE)
 test/       sim6502.py (host 6502 simulator), test_*.py, vice_1541.py (VICE harness)
+screenshots/ README pictures (generated)
 cart.cfg    link map for the cartridge
 run.sh      launch in VICE
 NOTES.md    developer notes: architecture, protocol facts, internals, testing
