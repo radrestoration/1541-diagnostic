@@ -30,8 +30,8 @@ bytes are embedded in the cartridge.
   after the C64 RAM test destroys those RAM areas. If that test fails, the
   EasyFlash baseline skips the drive RAM test rather than using untrusted staging
   RAM. This is not a general banked code calling API.
-  The BAM, initialization, format and alignment screens are linked into a 7 KiB RAM
-  overlay at `$1000-$2BFF`, copied afresh from bank 2 ROMH at `$A000-$BBFF`
+  The BAM, initialization, format and alignment screens are linked into a 7.5 KiB RAM
+  overlay (also holding the 1571 mode and disk-baseline screens) at `$1000-$2DFF`, copied afresh from bank 2 ROMH at `$A000-$BDFF`
   by a `$C000` stub. The stub restores bank 0 and the prior IRQ-disable state
   before entering the overlay. Host tests exercise both interrupt states and
   reload after overwritten RAM. The alignment entry has been exercised in 1541
@@ -152,12 +152,12 @@ The baseline reports skipped half-step checks separately from a complete pass;
 a failed sensor read is reported as a communication failure. Read/seek errors
 retain their original DOS or job codes and suggest checking the disk without
 claiming that a missing disk is the only possible cause.
-Within `H`, EasyFlash `K` offers reverse knock with confirmation: seek readable
+Within `H`, EasyFlash `K` runs reverse knock immediately (no confirmation or separate page): seek readable
 track 35, command 20 inward half-steps toward the stop, and run DOS recalibration.
 This intentionally stresses the mechanism and has only host-simulator coverage.
 On an uncertain movement or failed recalibration, power-cycle the drive.
 
-`D` displays the DOS-generated directory listing, eight lines per page. It reports
+`D` displays the DOS-generated directory listing, 21 lines per page. It reports
 open, communication, and malformed/truncated listing errors, closes the channel
 on exit or drive switch, and rejects allocated drive buffers. `C` sends an explicitly
 confirmed DOS command and displays its status; commands can change or erase disks.
@@ -181,7 +181,11 @@ F3 followed by a drive-selection digit enters that digit literally. It does not
 perform the slow formatter's sector verification. Host tests only; no VICE or drive
 validation yet. A genuinely accelerated formatter remains unimplemented.
 
-`A`, SPACE shows a 35-track alignment table for a known-good 1541 disk formatted
+`A` starts the alignment table at once: all 35 tracks are drawn in two columns (Tr, Rd,
+On%, Btw%) and filled in as each is read, about 3 s per track. Any key stops it (the
+keyboard is sampled every 10 ms while the drive works); afterwards H gives the detail
+view, S the sector-read check, and any other key exits. The text below describes the
+metrics. It reads a known-good 1541 disk formatted
 on an aligned drive. It reports the requested and last observed center track,
 plus percentages of valid headers among candidate headers at center and the inward
 half-track. At the half-track, valid same-ID headers from any standard track count.
@@ -265,31 +269,61 @@ the drive after every active test, even if communication fails; the screen warns
 before and after running it. Neither this recovery nor post-test IEC communication
 has been verified on hardware. This remains a partial diagnostic, host-simulated only.
 
-## RPM calculation groundwork
-`src/rpm_math.s` converts a 24-bit revolution period in 1 MHz drive CPU cycles into
-RPM tenths using rounded integer arithmetic, and classifies it against inclusive
-16-bit limits. Zero period and reversed limits return an error. This routine is
-host-tested but not connected to any acquisition or UI. It is not a speed test:
-the 1541 lacks an index sensor, so an actual revolution must be identified from
-readable disk data, and the live motor-on trace and unreadable-media handling still
-need implementation. `drv_run` cannot stream while its payload has interrupts off.
-`drive/rpm_capture_impl.inc` captures eight GCR bytes after sync via VIA2 byte-ready,
-with bounded timeouts and no hardware-register writes. `drive/rpm_header_impl.inc`
-matches the captured bytes against a track, sector and disk ID and rejects invalid
-symbols and checksums. The capture assumes the motor, head, read mode and interrupt
-state are already set; it does not configure or restore them, timestamp sync or
-handle duplicate or missed headers. Its synthetic signal tests are not hardware
-validation. The test harnesses are not included in the cartridge.
-`drive/rpm_sequence.s` combines capture and header validation to record up to 32
-sector numbers in arrival order, with bounded attempts, invalid-header accounting
-and partial results on timeout. Its synthetic tests exercise all standard track
-geometries and failure paths. This prototype is not included in the cartridge and
-provides no timestamps, motor-on trace or RPM result.
-`src/rpm_revolution.s` collects timestamped sector numbers for a standard track,
-rejects incomplete or duplicate observed sets, and produces candidate intervals
-for `rpm_calculate`. It is host-tested but has no disk input or UI. A full observed
-set can span multiple revolutions if different headers are missed on different
-turns, so candidates must not be presented as reliable RPM until that ambiguity
-and timestamp overflow are handled.
-The tracker and arithmetic are linked into a separate host-test image, not the
-cartridge. The EasyFlash overlay loader exists, but RPM integration remains unfinished.
+## Speed test (`S`)
+Starts a spindle speed trace from a stopped motor and prints one line per measured
+revolution: time, RPM, a flag and a 20-column bar (270-330 RPM, `*` = reading, `!` =
+the two limits). Green = within limits, red = outside, grey = slow reading. A 1541 has
+no index sensor, so a revolution is the interval between two sightings of the same
+sector header with every other sector of that track seen exactly once in between; a
+duplicate or an incomplete set restarts the attempt, so a missed header is not
+reported as a revolution. Readings below 200 RPM are shown with `?` and excluded from
+the figures, because a systematic miss of alternate headers could produce them.
+
+How it runs: `S` checks that no DOS files are open, asks DOS to initialize and read
+18/0 only to park the head and set the density zone (if DOS cannot read the disk,
+the test goes ahead anyway, since a drive too slow or fast for DOS is what it is
+for), then runs `drive/speed.s` in bursts. The first burst stops the spindle, waits
+about 6 s, restarts it and times from motor-on, so slow spin-up appears as late
+first header / late first in-limits reading. The payload needs no DOS state: the
+first good header fixes the track and its sector count, and different tracks or
+bad GCR/checksums are counted, not mixed in. Bursts run with interrupts off (the
+drive cannot answer the bus meanwhile) and last up to 56 x 65.5 ms or 18 revolutions;
+later bursts continue with the motor running and their times are relative to the
+burst (marked `+`), because the gap between bursts is not timed. A key press stops the
+trace after the current burst (the keyboard is sampled while the payload runs). With
+no readable revolution it keeps trying for six bursts (about 25 s) and then reports
+`No revolutions measured` with header / no-sync / bad counts and a hint: no sync
+suggests no disk, a motor that is not turning or a read-electronics fault; sync but no
+valid header suggests a speed far off, a wrong or damaged disk.
+
+Report: revolutions, average, min, max, wobble (max - min over average), first header
+time, time to the first reading within limits (warning above 3.0 s; display
+thresholds, not specifications), and a verdict: Speed OK, Too slow, Too fast,
+Unstable, Drifts out of limits (n of m, judged only after the first in-limits reading),
+too few revolutions, or only slow readings. Limits default to 295.0-305.0 RPM and
+are adjusted with F1/F3 (lower) and F5/F7 (upper), 1.0 RPM per press, redrawing the
+report; they reset when the screen is re-entered. R repeats, drive keys restart on
+the new unit.
+
+Details worth knowing: the timebase is VIA1 timer 1 in free-run (ACR and latches are
+restored; the timer must be sampled at least every 65 ms, which the 15 ms sync
+timeouts guarantee); the payload ends at $06F7 and keeps up to 18 events in the DOS BAM
+buffer ($0700), which is why DOS is re-initialized afterwards; the motor is left on and
+the re-initialization lets DOS time it out. The speed overlay is a third EasyFlash
+overlay (bank 3, `$1000-$2FFF`, data at `$3000`). In VICE the revolution time depends
+on the density bits: a head left on a track whose zone does not match the port bits
+reads about 7.7% fast, which is why the head is parked via DOS first (real hardware
+would instead fail to decode).
+Verified: host simulation of the payload and screens (`test_speed_payload.py`,
+`test_speed.py`) and headless VICE 1541 with the real ROM at 270, 300 and 314 RPM
+(readings within 0.1%, DOS intact afterwards, no-disk patience). Not verified: real
+hardware, real spin-up, wobble from a worn drive.
+
+## RPM building blocks
+`src/rpm_math.s` (also linked into the speed overlay) converts a 24-bit revolution
+period in 1 MHz drive cycles into RPM tenths with rounding. `drive/rpm_capture_impl.inc`
+(SO byte-ready capture) and `drive/rpm_header_impl.inc` (GCR header decoder, with
+`rpm_any_id` / `rpm_no_match` build options) are shared by the alignment and speed
+payloads. `drive/rpm_header.s`, `drive/rpm_capture.s`, `drive/rpm_sequence.s` and
+`src/rpm_revolution.s` are host-test prototypes; the speed payload implements the same
+tracking rule in 6502 and is tested directly.

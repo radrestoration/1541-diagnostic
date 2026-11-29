@@ -3,14 +3,14 @@
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, select_drive_key
 .import print_missing_drive, print_buffers_busy
 .import tod_reset
-.import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl
+.import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_goto, vid_clrline
 .importzp vid_color
 .import drv_open15, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_status, drv_run
 .import iec_listen, iec_second, iec_out_eoi, iec_unlisten, iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_eoi
-.importzp drv_src, drv_len, drv_addr, job_res, drv_dev, run_src, run_len, run_addr, run_wait, run_nres
+.importzp drv_src, drv_len, drv_addr, job_res, drv_dev, run_src, run_len, run_addr, run_wait, run_nres, run_key
 .import drv_buf, drv_stat
-.import key_wait, key_get
+.import key_wait, key_get, key_any
 .importzp testkey
 .export sector_viewer, sector_loop, sector_data, disk_scan, disk_scan_1571, scan_sector, scan_wait
 .export disk_directory, directory_loop, dir_wait, dir_done_wait
@@ -18,13 +18,14 @@
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
 .export disk_performance, performance_loop, performance_wait, performance_select_loop
-.export sector_check_buffers, sector_init, sector_job, sector_count
+.export sector_check_buffers, sector_init, sector_job, sector_count, sector_fetch
+.exportzp joberr
 .exportzp sector_state, track, sector
 .export disk_bam, bam_loop, bam_wait, disk_initialize, initialize_loop
 .export fast_format, fast_name_loop, fast_id_loop, fast_confirm, fast_wait
-.export alignment_check, alignment_prompt, alignment_job, alignment_results, alignment_wait
+.export alignment_check, alignment_job, alignment_results, alignment_wait, alignment_sectors
 .export alignment_half, alignment_half_keys, alignment_half_wait
-.export alignment_table, alignment_table_results, alignment_table_keys
+.export alignment_table_next, alignment_table_done, alignment_table_keys, alignment_cell
 .export align_read_track, align_center, align_center_attempts, align_between, align_between_attempts
 .exportzp align_done
 .export pl_ciatest, pl_ciatest_end
@@ -33,6 +34,9 @@
         jsr vid_pstr
         .asciiz s
 .endmacro
+
+; Content rows 1-21 hold entries; row 22 holds the page prompt.
+DIR_LINES = 21
 
 .segment "ZEROPAGE"
 track:  .res 1
@@ -84,6 +88,7 @@ align_percent_divisor: .res 1
 align_percent_value: .res 1
 align_percent_flag: .res 1
 align_percent_kind: .res 1
+align_scratch: .res 1
 fast_name_len: .res 1
 fast_id_len: .res 1
 
@@ -109,7 +114,7 @@ sector_viewer:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "SECTOR VIEWER"
+        PRINT "Sector Viewer"
         jsr vid_nl
         lda #2
         sta vid_color
@@ -142,7 +147,7 @@ sector_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "SECTOR VIEWER"
+        PRINT "Sector Viewer"
         jsr vid_nl
         PRINT " Layout: "
         lda track_limit
@@ -545,7 +550,7 @@ disk_directory:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DIRECTORY"
+        PRINT "Directory"
         jsr vid_nl
         lda #0
         sta dir_opened
@@ -606,7 +611,7 @@ dir_page:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DIRECTORY"
+        PRINT "Directory"
         jsr vid_nl
         lda #0
         sta dir_count
@@ -666,7 +671,7 @@ dir_page:
         bne dir_end
         inc dir_count
         lda dir_count
-        cmp #8
+        cmp #DIR_LINES
         jcc @line
         jsr iec_untalk
         jcs dir_error
@@ -810,7 +815,7 @@ disk_bam:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "BAM (1541/1571 FORMAT)"
+        PRINT "BAM (1541/1571 Format)"
         jsr vid_nl
         jsr sel_present
         bne :+
@@ -860,9 +865,9 @@ bam_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "BAM  . FREE  # USED  ! COUNT MISMATCH"
+        PRINT "BAM  . free  # used  ! count mismatch"
         jsr vid_nl
-        PRINT " TR FREE  SECTORS FROM 0"
+        PRINT " Tr Free  Sectors from 0"
         jsr vid_nl
         lda bam_page
         asl
@@ -882,6 +887,10 @@ bam_draw:
 @track:
         PRINT " "
         lda track
+        cmp #10
+        bcs :+
+        PRINT " "
+:       lda track
         jsr vid_dec8
         PRINT "  "
         lda track
@@ -903,6 +912,11 @@ bam_draw:
         tax
         lda bam_counts,x
 @count:
+        pha
+        cmp #10
+        bcs :+
+        PRINT " "
+:       pla
         jsr vid_dec8
         PRINT "  "
         lda bam_side
@@ -1035,7 +1049,7 @@ bam_loop:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "READING SIDE 2 BAM"
+        PRINT "Reading Side 2 BAM"
         jsr vid_nl
         lda #53
         sta track
@@ -1102,7 +1116,7 @@ disk_initialize:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "INITIALIZE DISK"
+        PRINT "Initialize Disk"
         jsr vid_nl
         jsr sel_present
         bne :+
@@ -1154,7 +1168,7 @@ fast_name_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DOS FORMAT"
+        PRINT "DOS Format"
         jsr vid_nl
         jsr sel_present
         bne :+
@@ -1173,9 +1187,9 @@ fast_name_draw:
 :
         lda #2
         sta vid_color
-        PRINT " ALL DATA ON DISK WILL BE ERASED."
+        PRINT " All data on disk will be erased."
         jsr vid_nl
-        PRINT " DOS USES CURRENT DRIVE MODE."
+        PRINT " DOS uses current drive mode."
         jsr vid_nl
         lda #15
         sta vid_color
@@ -1227,11 +1241,11 @@ fast_id_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DOS FORMAT"
+        PRINT "DOS Format"
         jsr vid_nl
         lda #2
         sta vid_color
-        PRINT " ALL DATA ON DISK WILL BE ERASED."
+        PRINT " All data on disk will be erased."
         jsr vid_nl
         lda #15
         sta vid_color
@@ -1410,55 +1424,358 @@ alignment_check:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "REFERENCE DISK ALIGNMENT ASSESSMENT"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Insert known-good, accurately aligned"
-        jsr vid_nl
-        PRINT " 1541-format reference disk."
-        jsr vid_nl
-        PRINT " Read-only; no disk writes."
-        jsr vid_nl
-        PRINT " Read errors can have other causes."
-        jsr vid_nl
-        PRINT " Success does not prove alignment."
+        PRINT "Alignment Check"
         jsr vid_nl
         jsr sel_present
         bne :+
+        jsr align_msgs
         lda #2
         sta vid_color
         jsr print_missing_drive
         jsr vid_nl
+        jmp alignment_wait
 :
-        lda #15
+        jsr alignment_grid
+        jsr align_msgs
+        PRINT " Reading reference disk..."
+        jsr sector_init
+        bcc :+
+        jsr align_msgs
+        jsr bam_error
+        jmp alignment_wait
+:
+        lda #18
+        sta track
+        lda #0
+        sta sector
+        jsr sector_fetch
+        bcc :+
+        jsr align_msgs
+        jsr bam_error
+        jmp alignment_wait
+:
+        lda sector_data+2
+        cmp #$41
+        beq :+
+        jsr align_msgs
+        lda #2
         sta vid_color
-        PRINT " SPACE alignment table; H detail."
+        PRINT " Unsupported disk format."
         jsr vid_nl
-        PRINT " S checks sector reads."
+        jmp alignment_wait
+:
+        lda sector_data+$a3
+        sta align_params+2
+        lda sector_data+$a2
+        sta align_params+3
+        lda #0
+        sta align_done
+        sta run_key
+        sta testkey
+@release:
+        jsr key_any             ; ignore the key that started the test
+        bne @release
+        jsr align_msgs
+        PRINT " Any key stops."
+        lda #1
+        sta track
+alignment_table_next:
+        lda track
+        sta align_target
+        sta align_params+1
+        jsr align_mark
+        jsr align_dots
+        jsr sector_count
+        sta align_params
+        lda #0
+        sta sector
+        jsr sector_job
+        bcc @positioned
+        lda state
+        cmp #3
+        bne @unreadable
+        jsr align_msgs
+        jsr comm_fail
+        jmp alignment_wait
+@unreadable:
+        ldx align_done
+        lda #0
+        sta align_read_track,x
+        sta align_center,x
+        sta align_center_attempts,x
+        sta align_between,x
+        sta align_between_attempts,x
+        jmp @recorded
+@positioned:
+        lda #<align_params
+        sta drv_src
+        lda #>align_params
+        sta drv_src+1
+        lda #<$0770
+        sta drv_addr
+        lda #>$0770
+        sta drv_addr+1
+        lda #4
+        sta drv_len
+        lda #0
+        sta drv_len+1
+        jsr drv_write
+        bcc :+
+        jsr align_msgs
+        jsr comm_fail
+        jmp alignment_wait
+:
+        lda #<align_payload
+        sta run_src
+        lda #>align_payload
+        sta run_src+1
+        lda #<(align_payload_end-align_payload)
+        sta run_len
+        lda #>(align_payload_end-align_payload)
+        sta run_len+1
+        lda #<$0300
+        sta run_addr
+        lda #>$0300
+        sta run_addr+1
+        lda #8
+        sta run_wait
+        lda #29
+        sta run_nres
+        jsr drv_run
+        bcc :+
+        jsr align_msgs
+        jsr comm_fail
+        PRINT " Head state unknown; power-cycle drive."
         jsr vid_nl
-        PRINT " Q/STOP exits."
+        jmp alignment_wait
+:
+        ldx align_done
+        lda drv_buf+26
+        sta align_read_track,x
+        lda drv_buf+17
+        sta align_center,x
+        lda drv_buf+27
+        ldy drv_buf+20
+        beq :+
+        ora #$80
+:
+        sta align_center_attempts,x
+        lda drv_buf+19
+        sta align_between,x
+        lda drv_buf+29
+        ldy drv_buf+22
+        beq :+
+        ora #$80
+:
+        sta align_between_attempts,x
+@recorded:
+        lda align_done
+        sta align_row
+        jsr alignment_cell
+        inc align_done
+        jsr key_any
+        bne @stopped
+        lda run_key
+        bne @stopped
+        lda align_done
+        cmp #35
+        beq @finished
+        clc
+        adc #1
+        sta track
+        jmp alignment_table_next
+@stopped:
+        lda #0
+        sta testkey
+@up:    jsr key_any
+        bne @up
+        jsr align_msgs
+        PRINT " Stopped."
+        jmp alignment_table_done
+@finished:
+        jsr align_msgs
+        PRINT " Done."
+alignment_table_done:
         jsr vid_nl
-alignment_prompt:
+        PRINT " H detail  S reads  Other key exits"
+alignment_table_keys:
         jsr key_wait
         jsr select_drive_key
         jcs alignment_check
-        cmp #'Q'
-        jeq align_exit
-        cmp #$03
-        jeq align_exit
         cmp #'H'
         jeq alignment_half
-        cmp #$20
-        jeq alignment_table
         cmp #'S'
-        bne alignment_prompt
+        jeq alignment_sectors
+        rts
+
+; Rows 20-22 are scratch: result, hint and a progress line.
+align_msgs:
+        lda #15
+        sta vid_color
+        ldx #20
+:       lda #0
+        stx align_scratch
+        jsr vid_goto
+        jsr vid_clrline
+        ldx align_scratch
+        inx
+        cpx #23
+        bne :-
+        lda #0
+        ldx #20
+        jmp vid_goto
+
+align_dots:
+        lda #15
+        sta vid_color
+        lda #0
+        ldx #22
+        jsr vid_goto
+        jmp vid_clrline
+
+; X = track index 0-34: left column holds tracks 1-18, right column 19-35.
+align_goto:
+        txa
+        cmp #18
+        bcs @right
+        clc
+        adc #2
+        tax
+        lda #0
+        jmp vid_goto
+@right: sec
+        sbc #18
+        clc
+        adc #2
+        tax
+        lda #20
+        jmp vid_goto
+
+; A = 0-99, right-aligned in two columns.
+print_pad2:
+        pha
+        cmp #10
+        bcs :+
+        lda #' '
+        jsr vid_putc
+:       pla
+        jmp vid_dec8
+
+; A = 0-100, right-aligned in three columns.
+print_pad3:
+        pha
+        cmp #10
+        bcs :+
+        lda #' '
+        jsr vid_putc
+:       pla
+        pha
+        cmp #100
+        bcs :+
+        lda #' '
+        jsr vid_putc
+:       pla
+        jmp vid_dec8
+
+; Header plus every track number, with dim placeholders for the results.
+alignment_grid:
+        lda #15
+        sta vid_color
+        lda #0
+        ldx #1
+        jsr vid_goto
+        PRINT "Tr Rd On%  Btw%     Tr Rd On%  Btw%"
+        lda #0
+        sta align_row
+@cell:  ldx align_row
+        jsr align_goto
+        lda #11
+        sta vid_color
+        lda align_row
+        clc
+        adc #1
+        jsr print_pad2
+        PRINT " --   -    -"
+        inc align_row
+        lda align_row
+        cmp #35
+        bne @cell
+        rts
+
+; Highlight the track now being read.
+align_mark:
+        lda track
+        sec
+        sbc #1
+        tax
+        jsr align_goto
+        lda #7
+        sta vid_color
+        lda track
+        jmp print_pad2
+
+; Fill in the results for track index align_row.
+alignment_cell:
+        ldx align_row
+        jsr align_goto
+        lda #15
+        sta vid_color
+        lda align_row
+        clc
+        adc #1
+        jsr print_pad2
+        lda #' '
+        jsr vid_putc
+        ldx align_row
+        lda align_read_track,x
+        bne :+
+        PRINT "--"
+        jmp @percent
+:       pha
+        lda align_row
+        clc
+        adc #1
+        cmp align_read_track,x
+        bne @wrong
+        lda #5
+        bne @color
+@wrong: lda #2
+@color: sta vid_color
+        pla
+        jsr print_pad2
+        lda #15
+        sta vid_color
+@percent:
+        lda #' '
+        jsr vid_putc
+        lda #0
+        sta align_percent_kind
+        ldx align_row
+        lda align_center,x
+        pha
+        lda align_center_attempts,x
+        tax
+        pla
+        jsr alignment_table_percent
+        lda #' '
+        jsr vid_putc
+        lda #1
+        sta align_percent_kind
+        ldx align_row
+        lda align_between,x
+        pha
+        lda align_between_attempts,x
+        tax
+        pla
+        jmp alignment_table_percent
+
+alignment_sectors:
         jsr sel_present
-        beq alignment_prompt
+        jeq alignment_check
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "REFERENCE DISK CHECK"
+        PRINT "Reference Disk Check"
         jsr vid_nl
         lda #15
         sta vid_color
@@ -1544,7 +1861,7 @@ alignment_results:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "REFERENCE DISK READ RESULTS"
+        PRINT "Reference Disk Read Results"
         jsr vid_nl
         lda align_bad
         beq :+
@@ -1558,7 +1875,7 @@ alignment_results:
         PRINT " No read errors; alignment not proven."
 :
         jsr vid_nl
-        PRINT " TR FAILED READ JOBS (TWO PASSES)"
+        PRINT " Tr Failed read jobs (two passes)"
         jsr vid_nl
         lda align_page
         asl
@@ -1634,7 +1951,7 @@ alignment_half:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "HALF-TRACK HEADER COMPARISON"
+        PRINT "Half-Track Header Comparison"
         jsr vid_nl
         lda #15
         sta vid_color
@@ -1681,7 +1998,7 @@ alignment_half_keys:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "HALF-TRACK HEADER COMPARISON"
+        PRINT "Half-Track Header Comparison"
         jsr vid_nl
         lda #15
         sta vid_color
@@ -1837,274 +2154,6 @@ alignment_half_wait:
         bne @wait
         rts
 
-; Scan the whole disk, retaining the observed track and raw header counts.
-alignment_table:
-        jsr sel_present
-        jeq alignment_prompt
-        jsr draw_screen
-        PRINT "ALIGNMENT CHECK"
-        jsr vid_nl
-        PRINT " Initializing reference disk..."
-        jsr vid_nl
-        jsr sector_init
-        bcc :+
-        jsr bam_error
-        jmp alignment_wait
-:
-        lda #18
-        sta track
-        lda #0
-        sta sector
-        jsr sector_fetch
-        bcc :+
-        jsr bam_error
-        jmp alignment_wait
-:
-        lda sector_data+2
-        cmp #$41
-        beq :+
-        PRINT " Unsupported reference disk format."
-        jsr vid_nl
-        jmp alignment_wait
-:
-        lda sector_data+$a3
-        sta align_params+2
-        lda sector_data+$a2
-        sta align_params+3
-        lda #0
-        sta align_done
-        sta align_page
-        lda #1
-        sta track
-        sta align_running
-alignment_table_next:
-        lda track
-        sta align_target
-        sta align_params+1
-        jsr sector_count
-        sta align_params
-        lda #0
-        sta sector
-        jsr sector_job
-        bcc @positioned
-        lda state
-        cmp #3
-        bne @unreadable
-        jsr comm_fail
-        jmp alignment_wait
-@unreadable:
-        ldx align_done
-        lda #0
-        sta align_read_track,x
-        sta align_center,x
-        sta align_center_attempts,x
-        sta align_between,x
-        sta align_between_attempts,x
-        jmp @recorded
-@positioned:
-        lda #<align_params
-        sta drv_src
-        lda #>align_params
-        sta drv_src+1
-        lda #<$0770
-        sta drv_addr
-        lda #>$0770
-        sta drv_addr+1
-        lda #4
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        jsr drv_write
-        bcc :+
-        jsr comm_fail
-        jmp alignment_wait
-:
-        lda #<align_payload
-        sta run_src
-        lda #>align_payload
-        sta run_src+1
-        lda #<(align_payload_end-align_payload)
-        sta run_len
-        lda #>(align_payload_end-align_payload)
-        sta run_len+1
-        lda #<$0300
-        sta run_addr
-        lda #>$0300
-        sta run_addr+1
-        lda #40
-        sta run_wait
-        lda #29
-        sta run_nres
-        jsr drv_run
-        bcc :+
-        jsr comm_fail
-        PRINT " Head state unknown; power-cycle drive."
-        jsr vid_nl
-        jmp alignment_wait
-:
-        ldx align_done
-        lda drv_buf+26
-        sta align_read_track,x
-        lda drv_buf+17
-        sta align_center,x
-        lda drv_buf+27
-        ldy drv_buf+20
-        beq :+
-        ora #$80
-:
-        sta align_center_attempts,x
-        lda drv_buf+19
-        sta align_between,x
-        lda drv_buf+29
-        ldy drv_buf+22
-        beq :+
-        ora #$80
-:
-        sta align_between_attempts,x
-@recorded:
-        inc align_done
-        lda align_done
-        sec
-        sbc #1
-        lsr
-        lsr
-        lsr
-        lsr
-        sta align_page
-        jsr alignment_table_draw
-        lda testkey
-        beq :+
-        ldx #0
-        stx testkey
-        jmp @key
-:       jsr key_get
-@key:   jsr select_drive_key
-        jcs alignment_check
-        cmp #'Q'
-        beq alignment_table_results
-        cmp #$03
-        beq alignment_table_results
-        lda align_done
-        cmp #35
-        beq alignment_table_results
-        clc
-        adc #1
-        sta track
-        jmp alignment_table_next
-
-alignment_table_results:
-        lda #0
-        sta align_running
-        jsr alignment_table_draw
-alignment_table_keys:
-        jsr key_wait
-        jsr select_drive_key
-        jcs alignment_check
-        cmp #'Q'
-        jeq align_exit
-        cmp #$03
-        jeq align_exit
-        cmp #'R'
-        jeq alignment_check
-        cmp #'P'
-        bne @next
-        lda align_page
-        beq alignment_table_keys
-        dec align_page
-        jmp alignment_table_results
-@next:  cmp #'N'
-        bne alignment_table_keys
-        lda align_page
-        clc
-        adc #1
-        asl
-        asl
-        asl
-        asl
-        cmp align_done
-        bcs alignment_table_keys
-        inc align_page
-        jmp alignment_table_results
-
-alignment_table_draw:
-        jsr draw_screen
-        PRINT "ALIGNMENT CHECK"
-        jsr vid_nl
-        PRINT " TR READ   ON %   BETWEEN %"
-        jsr vid_nl
-        PRINT " Valid / candidate headers"
-        jsr vid_nl
-        lda align_page
-        asl
-        asl
-        asl
-        asl
-        sta align_row
-@line:  lda align_row
-        cmp align_done
-        bcs @footer
-        clc
-        adc #1
-        jsr vid_dec8
-        PRINT "  "
-        ldx align_row
-        lda align_read_track,x
-        bne :+
-        PRINT "-"
-        jmp :++
-:       pha
-        lda align_row
-        clc
-        adc #1
-        cmp align_read_track,x
-        bne @wrong_track
-        lda #5
-        bne @track_color
-@wrong_track:
-        lda #2
-@track_color:
-        sta vid_color
-        pla
-        jsr vid_dec8
-        lda #15
-        sta vid_color
-:
-        PRINT "    "
-        lda #0
-        sta align_percent_kind
-        ldx align_row
-        lda align_center,x
-        pha
-        lda align_center_attempts,x
-        tax
-        pla
-        jsr alignment_table_percent
-        PRINT "    "
-        lda #1
-        sta align_percent_kind
-        ldx align_row
-        lda align_between,x
-        pha
-        lda align_between_attempts,x
-        tax
-        pla
-        jsr alignment_table_percent
-        jsr vid_nl
-        inc align_row
-        lda align_row
-        and #15
-        bne @line
-@footer:
-        PRINT " * timeout  - no header samples"
-        jsr vid_nl
-        lda align_running
-        beq :+
-        PRINT " Scanning: Q stops after this track"
-        jmp :++
-:       PRINT " N/P page  R restart  Q exit"
-:
-        jsr vid_nl
-        rts
 ; A = valid headers, X = candidate count with bit 7 marking timeout.
 alignment_table_percent:
         sta align_percent_value
@@ -2113,7 +2162,7 @@ alignment_table_percent:
         and #$7f
         sta align_percent_divisor
         bne @calculate
-        PRINT "-"
+        PRINT "  -"
         jmp @timeout
 @calculate:
         lda #0
@@ -2172,15 +2221,18 @@ alignment_table_percent:
 @set_color:
         sta vid_color
         pla
-        jsr vid_dec8
+        jsr print_pad3
 @timeout:
         lda align_percent_flag
-        bpl :+
+        bpl @blank
         lda #2
         sta vid_color
         lda #'*'
+        bne @marker
+@blank: lda #' '
+@marker:
         jsr vid_putc
-:       lda #15
+        lda #15
         sta vid_color
         rts
 
@@ -2243,7 +2295,7 @@ slow_format:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "SLOW FORMAT"
+        PRINT "Slow Format"
         jsr vid_nl
         jsr sel_present
         bne :+
@@ -2255,11 +2307,9 @@ slow_format:
 :
         lda #2
         sta vid_color
-        PRINT " ALL DATA ON THIS DISK WILL BE ERASED."
+        PRINT " All data on this disk will be erased."
         jsr vid_nl
-        PRINT " BOTH SIDES MAY BE ERASED."
-        jsr vid_nl
-        PRINT " EXPERIMENTAL: NOT DRIVE-TESTED."
+        PRINT " Both sides may be erased."
         jsr vid_nl
         PRINT " Disk name: DIAGNOSTIC  ID: DI"
         jsr vid_nl
@@ -2478,7 +2528,7 @@ disk_validate:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "VALIDATE DISK"
+        PRINT "Validate Disk"
         jsr vid_nl
         jsr sel_present
         bne @warning
@@ -2490,7 +2540,7 @@ disk_validate:
 @warning:
         lda #2
         sta vid_color
-        PRINT " VALIDATE CHANGES THE DISK."
+        PRINT " Validate changes the disk."
         jsr vid_nl
         PRINT " Unclosed files may be removed."
         jsr vid_nl
@@ -2568,7 +2618,7 @@ disk_performance:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "TIMED DISK READ"
+        PRINT "Timed Disk Read"
         jsr vid_nl
         jsr sel_present
         bne @present
@@ -2706,7 +2756,7 @@ performance_selected:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "TIMED DISK READ"
+        PRINT "Timed Disk Read"
         jsr vid_nl
         lda #15
         sta vid_color
@@ -2733,14 +2783,14 @@ scan_setup:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DISK ERROR SCAN"
+        PRINT "Disk Error Scan"
         jsr vid_nl
         lda track_limit
         cmp #70
         bne :+
-        PRINT " 1571 TWO-SIDED: REQUIRES 1571 MODE"
+        PRINT " 1571 two-sided: requires 1571 mode"
         jmp :++
-:       PRINT " 1541 SINGLE-SIDED"
+:       PRINT " 1541 single-sided"
 :
         jsr vid_nl
         jsr sel_present
@@ -2880,7 +2930,7 @@ scan_selected:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DISK ERROR SCAN"
+        PRINT "Disk Error Scan"
         jsr vid_nl
         lda #15
         sta vid_color

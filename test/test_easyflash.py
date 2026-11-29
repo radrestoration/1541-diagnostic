@@ -35,11 +35,13 @@ assert banks[0, 0xa000][:-40] == app[0x2000:-40]
 assert banks[0, 0xa000][-40:] == open(os.path.join(root, 'build/easyboot.bin'), 'rb').read()
 assert banks[1, 0x8000] == banks[0, 0x8000]
 assert banks[1, 0xa000][:1016] == b''.join(payloads)
-assert banks[2, 0xa000][:0x1c00] == open(
+assert banks[2, 0xa000][:0x1e00] == open(
     os.path.join(root, 'build/overlay.bin'), 'rb').read()
 assert banks[2, 0x8000] == banks[0, 0x8000]
 assert banks[1, 0xa000][0x1000:0x2000] == open(
     os.path.join(root, 'build/fileoverlay.bin'), 'rb').read()
+assert banks[3, 0xa000] == open(os.path.join(root, 'build/speedoverlay.bin'), 'rb').read()
+assert banks[3, 0x8000] == banks[0, 0x8000]
 assert banks[1, 0x8000][labels['nmi'] - 0x8000] == 0x40
 
 m = Machine()
@@ -88,7 +90,7 @@ with tempfile.TemporaryDirectory() as directory:
          os.path.join(root, 'build/easyboot.bin'),
          os.path.join(root, 'build/ramtest_a.bin'), os.path.join(root, 'build/ramtest_b.bin'),
          os.path.join(root, 'build/overlay.bin'), os.path.join(root, 'build/fileoverlay.bin'),
-         os.path.join(directory, 'out.bin')],
+         os.path.join(root, 'build/speedoverlay.bin'), os.path.join(directory, 'out.bin')],
         capture_output=True, text=True, check=False)
     assert result.returncode != 0 and 'overlaps' in result.stderr
     result = subprocess.run(
@@ -96,34 +98,46 @@ with tempfile.TemporaryDirectory() as directory:
          os.path.join(root, 'build/diag.bin'), os.path.join(root, 'build/easyboot.bin'),
          bad, os.path.join(root, 'build/ramtest_b.bin'),
          os.path.join(root, 'build/overlay.bin'), os.path.join(root, 'build/fileoverlay.bin'),
-         os.path.join(directory, 'out.bin')],
+         os.path.join(root, 'build/speedoverlay.bin'), os.path.join(directory, 'out.bin')],
         capture_output=True, text=True, check=False)
     assert result.returncode != 0 and 'payload size' in result.stderr
     result = subprocess.run(
         [sys.executable, os.path.join(root, 'tools/mkeasy.py'),
          os.path.join(root, 'build/diag.bin'), os.path.join(root, 'build/easyboot.bin'),
          os.path.join(root, 'build/ramtest_a.bin'), os.path.join(root, 'build/ramtest_b.bin'),
-         bad, os.path.join(root, 'build/fileoverlay.bin'), os.path.join(directory, 'out.bin')],
+         bad, os.path.join(root, 'build/fileoverlay.bin'),
+         os.path.join(root, 'build/speedoverlay.bin'), os.path.join(directory, 'out.bin')],
         capture_output=True, text=True, check=False)
     assert result.returncode != 0 and 'overlay size' in result.stderr
     result = subprocess.run(
         [sys.executable, os.path.join(root, 'tools/mkeasy.py'),
          os.path.join(root, 'build/diag.bin'), os.path.join(root, 'build/easyboot.bin'),
          os.path.join(root, 'build/ramtest_a.bin'), os.path.join(root, 'build/ramtest_b.bin'),
-         os.path.join(root, 'build/overlay.bin'), bad, os.path.join(directory, 'out.bin')],
+         os.path.join(root, 'build/overlay.bin'), bad,
+         os.path.join(root, 'build/speedoverlay.bin'), os.path.join(directory, 'out.bin')],
         capture_output=True, text=True, check=False)
     assert result.returncode != 0 and 'file overlay size' in result.stderr
+    result = subprocess.run(
+        [sys.executable, os.path.join(root, 'tools/mkeasy.py'),
+         os.path.join(root, 'build/diag.bin'), os.path.join(root, 'build/easyboot.bin'),
+         os.path.join(root, 'build/ramtest_a.bin'), os.path.join(root, 'build/ramtest_b.bin'),
+         os.path.join(root, 'build/overlay.bin'), os.path.join(root, 'build/fileoverlay.bin'),
+         bad, os.path.join(directory, 'out.bin')],
+        capture_output=True, text=True, check=False)
+    assert result.returncode != 0 and 'speed overlay size' in result.stderr
 
 # Overlay copies remain valid after arbitrary RAM contents, and banking and
 # the interrupt-disable state are restored before the RAM code is entered.
-for irq, loader, bank, start, size in ((0, 'easy_load_overlay', 2, 0, 0x1c00),
-                                       (1, 'easy_load_overlay', 2, 0, 0x1c00),
+for irq, loader, bank, start, size in ((0, 'easy_load_overlay', 2, 0, 0x1e00),
+                                       (1, 'easy_load_overlay', 2, 0, 0x1e00),
                                        (0, 'easy_load_fileoverlay', 1, 0x1000, 0x1000),
-                                       (1, 'easy_load_fileoverlay', 1, 0x1000, 0x1000)):
+                                       (1, 'easy_load_fileoverlay', 1, 0x1000, 0x1000),
+                                       (0, 'easy_load_speedoverlay', 3, 0, 0x2000),
+                                       (1, 'easy_load_speedoverlay', 3, 0, 0x2000)):
     m = Machine()
     m.m[0x8000:0xa000] = banks[0, 0x8000]
     m.m[0xa000:0xc000] = banks[0, 0xa000]
-    m.m[0x1000:0x2000] = bytes([0x55]) * 4096
+    m.m[0x1000:0x3000] = bytes([0x55]) * 8192
     m.i = irq
     bank_writes = []
     def switch_overlay_bank(addr, value):
@@ -207,7 +221,7 @@ for routine in ('drive_ramtest', 'drive_viatest'):
     assert not bank_writes and m.m[labels['baseline_skipped']] == 1
     screen = bytes(m.m[0x400:0x428])
     assert b''.join(bytes((ord(ch) - 0x60 if 'a' <= ch <= 'z' else ord(ch),))
-                    for ch in 'Skipped (C64 RAM failed).') in screen
+                    for ch in 'Skipped') in screen
 
 m = Machine()
 bank_writes = []

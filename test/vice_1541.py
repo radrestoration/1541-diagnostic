@@ -19,7 +19,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 
 
-def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None):
+def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra=()):
     lines = []
     number = 0
 
@@ -47,6 +47,7 @@ def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None):
             "-drive8type", "1541", "-drive8truedrive", "-dos1541", str(ROM),
             "-cartcrt", str(ROOT / "diag.crt"), "-moncommands", str(commands),
             "-logfile", str(tmp / f"{name}.vice.log")]
+    args.extend(extra)
     if image is not None:
         args.extend(("-8", str(image)))
     output = ""
@@ -94,11 +95,57 @@ def main():
         assert result["nfail"] == b"\0" and result["easy_ram_ok"] == b"\1", result
         print("PASS baseline: no failures, C64 RAM and drive tests completed", flush=True)
 
+        result = execute(tmp, "baseline-disk", [("R", "key_wait")],
+                         {"nfail": 1, "sector_state": 1}, image)
+        assert result == {"nfail": b"\0", "sector_state": b"\1"}, result
+        print("PASS disk baseline: init, 18/0, seeks and half-steps with no failures", flush=True)
+
+        result = execute(tmp, "baseline-disk-none", [("R", "key_wait")],
+                         {"nfail": 1, "sector_state": 1}, None)
+        assert result == {"nfail": b"\1", "sector_state": b"\4"}, result
+        print("PASS disk baseline without a disk fails at initialization", flush=True)
+
         result = execute(tmp, "baseline-no-disk", [("B", "key_wait")],
                          {"nfail": 1, "baseline_skipped": 1, "easy_ram_ok": 1}, None)
-        assert result == {"nfail": b"\0", "baseline_skipped": b"\1",
+        assert result == {"nfail": b"\0", "baseline_skipped": b"\0",
                           "easy_ram_ok": b"\1"}, result
-        print("PASS no-disk baseline: no failures, media-dependent check skipped", flush=True)
+        print("PASS no-disk baseline: no failures without a disk", flush=True)
+
+        result = execute(tmp, "alignment", [("A", "alignment_table_keys")],
+                         {"align_done": 1, "align_read_track": 35, "align_center": 35},
+                         image, timeout=600)
+        assert result["align_done"] == b"\x23", result
+        assert list(result["align_read_track"]) == list(range(1, 36)), result
+        assert all(value >= 14 for value in result["align_center"]), result
+        print("PASS alignment table: all 35 tracks read and centered", flush=True)
+
+        speed_reads = {"ev_count": 1, "ev_rpm_lo": 200, "ev_rpm_hi": 200, "first_hdr": 2,
+                       "sector_state": 1, "sector_data": 256, "n_rel": 1, "tot_valid": 2,
+                       "tot_sync": 2, "sp_track": 1}
+        for rpm in (30000, 27000, 31400):
+            result = execute(tmp, "speed-%d" % rpm,
+                             [("S", "speed_keys"), ("Q", "menu_wait"), ("V", "sector_loop"),
+                              ("R", "sector_loop")],
+                             speed_reads, image, timeout=300, extra=("-drive8rpm", str(rpm)))
+            count = result["ev_count"][0]
+            readings = [result["ev_rpm_hi"][i] << 8 | result["ev_rpm_lo"][i] for i in range(count)]
+            target = rpm // 10
+            assert count >= 100, (rpm, count)
+            assert all(abs(value - target) <= 10 for value in readings), (rpm, readings)
+            assert result["n_rel"][0] > 90 and result["sp_track"][0] == 18, result
+            # DOS is intact afterwards: a normal sector read still matches the image.
+            assert result["sector_state"] == b"\1", result
+            assert result["sector_data"] == image.read_bytes()[91392:91392 + 256]
+            print("PASS speed test at %.1f RPM: %d revolutions, min %.1f max %.1f" % (
+                target / 10, count, min(readings) / 10, max(readings) / 10), flush=True)
+            assert digest(image) == original
+
+        result = execute(tmp, "speed-no-disk", [("S", "speed_keys")],
+                         {"ev_count": 1, "burst_no": 1, "tot_valid": 2, "tot_sync": 2}, None,
+                         timeout=300)
+        assert result["ev_count"] == b"\0" and result["burst_no"] == b"\6", result
+        assert result["tot_valid"] == b"\0\0" and result["tot_sync"] != b"\0\0", result
+        print("PASS speed test without a disk: patient, no revolutions, no sync reported", flush=True)
 
         result = execute(tmp, "manual",
                          [("H", "head_loop"), ("M", "manual_prompt"), ("S", "manual_loop"),
@@ -176,18 +223,6 @@ def main():
         assert digest(image) == original
         print("PASS scan: all 683 sectors, no errors; disk image unchanged", flush=True)
 
-        result = execute(tmp, "alignment",
-                         [("A", "alignment_prompt"), (" ", "alignment_table"),
-                          ("Q", "alignment_table_results")],
-                         {"align_done": 1, "align_read_track": 1,
-                          "align_center": 1, "align_center_attempts": 1,
-                          "align_between": 1, "align_between_attempts": 1,
-                          "drv_buf": 30},
-                         image, timeout=180)
-        assert result["align_done"] == b"\1", result
-        assert result["align_read_track"] == b"\1", result
-        print("PASS alignment: first track sampled and cancellation honored:",
-              {key: value[0] for key, value in result.items()}, flush=True)
         assert digest(image) == original
     if failures:
         raise SystemExit("\n".join(failures))

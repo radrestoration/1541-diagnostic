@@ -2,16 +2,16 @@
 ; memory write/execute/read (M-W, M-E, M-R) and the error channel.
 .include "../inc/hw.inc"
 
-.import iec_delay_ms, ui_tick
+.import iec_delay_ms, ui_tick, key_any
 .import iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .import iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_err, iec_eoi
 
 .export drv_open15, drv_probe, drv_write, drv_exec, drv_read, drv_status, drv_init_disk
 .export drv_command, drv_wait_status
-.export drv_run, drv_poke, drv_job
+.export drv_run, drv_run_exec, drv_poke, drv_job
 .exportzp drv_dev, drv_src, drv_addr, drv_len
-.exportzp run_src, run_len, run_addr, run_wait, run_nres, job_res
+.exportzp run_src, run_len, run_addr, run_wait, run_nres, job_res, run_key
 .export drv_buf, drv_stat
 
 .segment "ZEROPAGE"
@@ -29,6 +29,8 @@ run_addr: .res 2        ;          drive address to load and execute at
 run_wait: .res 1        ;          wait before collecting results, x 250 ms
 run_nres: .res 1        ;          number of result bytes to read back
 job_res:  .res 1        ; drv_job result code
+run_key:  .res 1        ; set nonzero if a key was seen while a payload ran
+wait3:    .res 1
 retry:    .res 1
 wait2:    .res 1
 jobn:     .res 1
@@ -324,18 +326,27 @@ drv_run:
         lda run_addr+1
         sta drv_addr+1
         jsr drv_write
-        bcs @fail
+        bcs drv_run_fail
+; Run code already in drive RAM: same as drv_run without the upload.
+drv_run_exec:
         lda run_addr
         sta drv_addr
         lda run_addr+1
         sta drv_addr+1
         jsr drv_exec
-        bcs @fail
+        bcs drv_run_fail
         lda run_wait
         sta wait2
         beq @rd
-@w:     ldx #250
+@w:     lda #25                 ; 250 ms in 10 ms steps, sampling the keyboard
+        sta wait3
+@w10:   ldx #10
         jsr iec_delay_ms
+        jsr key_any
+        beq :+
+        sta run_key
+:       dec wait3
+        bne @w10
         jsr ui_tick
         dec wait2
         bne @w
@@ -349,15 +360,19 @@ drv_run:
         clc
         adc #1
         jsr drv_read
-        bcc @got
-        jsr ui_tick
+        bcc drv_run_got
+        jsr key_any
+        beq :+
+        sta run_key
+:       jsr ui_tick
         dec retry
         bne @try
-@fail:  sec
+drv_run_fail:
+        sec
         rts
-@got:   lda drv_buf
+drv_run_got:   lda drv_buf
         cmp #$A5
-        bne @fail
+        bne drv_run_fail
         clc
         rts
 

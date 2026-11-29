@@ -13,7 +13,7 @@
 .export iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .export iec_talk, iec_tksa, iec_in, iec_untalk
 .export iec_delay_ms
-.exportzp iec_err, iec_eoi, cnt, eoi2, byte
+.exportzp iec_err, iec_eoi, cnt, eoi2, byte, timer_bad
 
 ; error codes
 E_NODEV  = 1    ; no device answered (DATA not held low)
@@ -36,6 +36,8 @@ iec_eoi:  .res 1        ; bit7 set if last received byte carried EOI
 eoi2:     .res 1
 eoimode:  .res 1        ; bit7: send this byte with EOI
 outer:    .res 1
+spin:     .res 2        ; software bound for waits on timer B
+timer_bad: .res 1       ; nonzero if timer B never signalled underflow
 
 .segment "CODE"
 
@@ -62,6 +64,8 @@ outer:    .res 1
 
 ; ---------------------------------------------------------------------------
 iec_init:
+        lda #0
+        sta timer_bad
         lda CIA2_DDRA
         ora #$3F                ; bits 0-5 outputs, 6-7 inputs
         sta CIA2_DDRA
@@ -100,16 +104,26 @@ tmo_start:
 
 ; wait until (lines & wl_mask) == wl_val, or tmo microseconds pass.
 ; C=1 on timeout.
+; The software bound keeps a dead timer from hanging the program: it is
+; far longer than any legitimate timeout (50 ms is about 1100 polls).
 wait_line:
         jsr tmo_start
+        lda #0
+        sta spin
+        sta spin+1
 @l:     jsr rd
         and wl_mask
         cmp wl_val
         beq @ok
         lda CIA1_ICR
         and #$02
-        beq @l
-        sec
+        bne @t
+        inc spin
+        bne @l
+        inc spin+1
+        bne @l
+        inc timer_bad
+@t:     sec
         rts
 @ok:    clc
         rts
@@ -137,10 +151,15 @@ iec_delay_ms:
         lda #>1000
         sta tmo+1
         jsr tmo_start
+        lda #0
+        sta spin
 @w:     lda CIA1_ICR
         and #$02
-        beq @w
-        dec longcnt
+        bne @fired
+        dec spin                ; 256 polls is about 4 ms
+        bne @w
+        inc timer_bad
+@fired: dec longcnt
         bne @m
         rts
 

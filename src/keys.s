@@ -1,6 +1,6 @@
 ; keys.s -- keyboard matrix scan (no KERNAL). Returns one code per key press.
 .include "../inc/hw.inc"
-.export key_get, key_wait, testkey
+.export key_get, key_wait, key_any, testkey
 
 ; key codes returned (PETSCII-like): letters/digits = ASCII upper case,
 ; RETURN $0D, SPACE $20, DEL $14, RUN/STOP $03, HOME $13,
@@ -127,6 +127,22 @@ key_scan:
 
 colmask:
         .byte $FE,$FD,$FB,$F7,$EF,$DF,$BF,$7F
+
+; A nonzero (Z clear) if any key is down right now. Does not consume the key
+; or disturb edge detection; the test hook counts as pressed.
+key_any:
+        lda testkey
+        bne @done
+        lda #$FF
+        sta CIA1_DDRA
+        lda #0
+        sta CIA1_DDRB
+        sta CIA1_PRA
+        lda CIA1_PRB
+        ldx #$FF
+        stx CIA1_PRA
+        eor #$FF
+@done:  rts
 
 ; blocking: wait for a new key press
 key_wait:

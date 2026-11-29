@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify reverse-knock motion, confirmation, and recalibration paths."""
+"""Verify reverse-knock motion and recalibration paths."""
 import os
 import sys
 
@@ -54,7 +54,7 @@ def screen(m):
     return rows
 
 
-def run(confirm='Y', allocated=0, seek_result=1, home_result=1, failure=None):
+def run(allocated=0, seek_result=1, home_result=1, failure=None):
     m = Machine()
     m.m[0x8000:0xc000] = rom
     m.m[0x1000:0x1000 + len(overlay)] = overlay
@@ -65,11 +65,7 @@ def run(confirm='Y', allocated=0, seek_result=1, home_result=1, failure=None):
     m.push(0x1f)
     m.push(0xff)
     calls = []
-    selected = False
-    while m.pc not in (0x2000, labels['reverse_wait']):
-        if m.pc == labels['reverse_confirm'] and not selected:
-            m.m[labels['testkey']] = ord(confirm)
-            selected = True
+    while m.pc not in (0x2000, labels['reverse_done']):
         if m.pc == labels['drv_open15']:
             calls.append(('open',))
             m.c = int(failure == 'open')
@@ -117,7 +113,6 @@ calls, rows = run()
 assert calls == prefix + [('save-parameters',), ('run', 0x300, 4, payload),
                           ('write', 0x770, bytes(range(16))), ('job', 0xc0, 4)]
 assert any('head recalibrated' in row for row in rows), rows
-assert run(confirm='N')[0] == []
 assert run(allocated=1)[0] == prefix[:2]
 calls, rows = run(seek_result=3)
 assert calls == prefix and any('seek failed: job $03' in row for row in rows)
@@ -135,4 +130,4 @@ for failure in ('open', 'read', 'write', 'seek', 'save', 'restore', 'home'):
     assert any('Communication failed' in row for row in rows), (failure, rows)
     if failure in ('restore', 'home'):
         assert any('Head state unknown' in row for row in rows), rows
-print('PASS reverse knock phase sequence, confirmation, recalibration and errors')
+print('PASS reverse knock phase sequence, recalibration and errors')

@@ -29,7 +29,7 @@ run (M-E) and their results read back (M-R).
 - Target: **C64 first** (NTSC machines; user also has a PAL path via VICE). A C128-native
   version is later; a 1571 works from C64 mode, and one image can't carry both C64 and C128
   cartridge headers (signatures clash at $8007).
-- User's wanted features (not yet built, see section 5): speed test that **does not fail
+- User's wanted features (speed test now built, see section 5): speed test that **does not fail
   fast** and shows an RPM trace from motor-on so slow spin-up is visible; a distinct
   "disk unreadable" failure; the LED test folded into the head exerciser; a **slow format**
   with per-sector write+verify and write-protect detection; a baseline test first.
@@ -64,8 +64,9 @@ RAM test rather than executing or uploading potentially corrupted RAM. This is a
 dedicated payload loader, not a general banked-code calling API.
 The VIA test payload also uses the main overlay; it is reloaded before the test
 and skipped if the C64 RAM test failed.
-The BAM, initialization, format and alignment screens are linked into a 7 KiB
-overlay at `$1000-$2BFF`, stored in bank 2 ROMH at `$A000-$BBFF`. Each menu
+The BAM, initialization, format, alignment, 1571 mode and disk-baseline screens
+are linked into a 7.5 KiB overlay at `$1000-$2DFF`, stored in bank 2 ROMH at
+`$A000-$BDFF` (about 60 bytes free). Each menu
 entry reloads it using a `$C000` RAM stub and restores bank 0 before calling
 the overlay, because the C64 RAM test overwrites overlay RAM. Bank selection
 and copying are host-tested; the alignment entry has also run in VICE, but the
@@ -74,7 +75,9 @@ Bank 2 mirrors bank 0 ROML to preserve the NMI handler during switching.
 An additional 4 KiB overlay resides at bank 1 ROMH `$B000-$BFFF` and is
 copied to `$1000-$1FFF` by a separate loader with the same interrupt and bank
 restoration guarantees. It contains file performance, reverse knock and manual stepping.
-Each menu entry reloads its own overlay.
+Each menu entry reloads its own overlay. A third overlay (bank 3 ROMH, copied to
+`$1000-$2FFF`, with its data at `$3000-$3341`) holds the speed test, its drive
+payload and the RPM arithmetic; all three loaders share one RAM stub.
 
 Headless VICE 3.9 true-drive 1541 results (2026-11-26): `python3 -I
 test/vice_1541.py` uses only disposable images and does not capture the screen.
@@ -128,7 +131,19 @@ seconds off; the operator must observe it. The baseline reports skipped half-ste
 checks rather than calling them a complete pass, and reports sensor communication
 failures. Disk read/seek errors retain their codes and suggest checking the disk
 without claiming a missing disk is the only possible cause. The `H` menu labels
-the shifted function keys F2/F4/F6/F8. The standalone `H` menu supports a bump, LED pulse,
+the shifted function keys F2/F4/F6/F8.
+The baseline is split: `B` needs no disk (RAM, bus, DOS, ROM, drive RAM, VIAs, head
+bump, LED, sensors); `R` needs a readable disk (initialize, track 18 sector 0 format
+byte, seeks to tracks 18/35/1, half-steps, sensors) and counts every failure.
+Baseline lines show a label, live progress dots and a result in column 33: OK (verified),
+Fail, Skipped, or Done (command sent; observe the drive). Alignment (`A`) now starts at
+once with a two-column pre-drawn table; any key stops it.
+Drive probing is the `P` key, shown as `(P)robe` in the footer. The directory shows
+21 lines per page; BAM track and free counts are right-aligned.
+A C128 user reported the startup probe hanging with no drive and with one on unit 9
+(not reproduced in x128 `-go64`). All waits on CIA1 timer B now have a software
+bound, startup shows a red warning if that timer never signals, and probing prints
+progress dots. The cause is unconfirmed until the next real C128 run. The standalone `H` menu supports a bump, LED pulse,
 and DOS header-seek jobs to tracks 18 and 35 (the seeks require a readable disk).
 The main menu alone has the cartridge title; subpages use their topic as the
 title. Rows 23 and 24 (zero-based) are a fixed drive selector (`0(8)` through
@@ -160,7 +175,7 @@ the DOS head recalibration job. A drive switch occurs only after successful
 recalibration. Communication or recalibration failure reports unknown head state
 and requires a power cycle. Host-simulated only, not tested on hardware.
 
-On EasyFlash, `H` then `K` offers reverse knock. It requires Y confirmation, checks
+On EasyFlash, `H` then `K` runs reverse knock immediately, with no confirmation or separate page; it checks
 buffers, and seeks a readable track 35 before issuing 20 inward half-steps. This
 intentionally stresses the inner stop; travel and impact vary between mechanisms.
 The drive then runs the DOS head-recalibration job. The tool preserves the drive
@@ -169,7 +184,7 @@ movement or recalibration cannot be confirmed. It is not a permanent alignment
 repair. Only host-simulated; mechanics and DOS interaction have not been verified
 on a drive or in VICE.
 
-`D` opens `$` on DOS channel 0 and displays its BASIC-format listing, up to eight
+`D` opens `$` on DOS channel 0 and displays its BASIC-format listing, up to 21
 lines per page, including disk header, block counts, names and file types. N
 advances and Q or RUN/STOP exits. It closes the channel on exit and before a
 drive change. It checks the drive buffer allocation map before opening; it does
@@ -370,48 +385,13 @@ option are implemented as described above; neither has hardware validation.
    and does not check the physical IRQ line, ports, TOD or serial I/O.
 3. Implement a genuinely accelerated formatter, not a standard DOS format under a
    different name. Continue UI and 1571-specific work. A C128-native version is later.
-4. **Last: speed test**: continuous RPM trace from motor-on, patient
-   timeout, thresholds adjustable, distinct "no readable disk". VICE has
-   `-drive8rpm` and `-drive8wobblefrequency/amplitude` for testing it.
-   `src/rpm_math.s` converts a 24-bit revolution period in 1 MHz drive CPU cycles
-   to RPM tenths, rounded to nearest, and compares inclusive configurable limits.
-   Host tests cover invalid inputs, rounding, edge limits and randomized periods.
-   This is an isolated arithmetic building block, not yet called by any menu or
-   acquisition code. A 1541 has no index sensor: detecting arbitrary sync pulses alone
-   does not establish a revolution. Identify and time matching readable sector headers
-   or another demonstrably unique read-only landmark; do not infer RPM from sync count.
-   `drive/rpm_header_impl.inc` contains a host-tested GCR header matcher for a chosen
-   track, sector and disk ID, including legal-symbol and XOR-checksum validation.
-   `drive/rpm_capture_impl.inc` waits for a complete SYNC, then captures eight GCR bytes
-   through VIA2 byte-ready with bounded timeouts and no hardware-register writes.
-   Synthetic signal tests cover 28-32 CPU-cycle byte intervals at varying phase,
-   missing/stuck sync, missing byte-ready and invalid GCR; these are not hardware or
-   VICE tests. `drive/rpm_header.s` and `drive/rpm_capture.s` are test harnesses, not
-   cartridge payloads. Capturing and matching a single header is not yet a speed test:
-   nothing timestamps the sync event or starts the motor. A matching sector number is not necessarily unique on a
-   damaged or nonstandard track; repeated or missed headers require explicit handling.
-   The matcher ignores the final four unused GCR bits and header padding. Simulator
-   tests cover invalid GCR symbols, wrong IDs, checksum failures and randomized headers.
-   `drive/rpm_sequence.s` is a host-only bounded acquisition prototype: it collects
-   up to 32 validated sector numbers, in order, filtering wrong track/ID, bad GCR
-   and checksum, and out-of-range sectors. It reports partial results on signal
-   timeout and stops after 96 attempts. Synthetic tests cover all standard track
-   geometries, damaged blocks, absent sync/byte-ready and partial acquisition.
-   It neither timestamps nor starts/stops the motor, establishes header uniqueness,
-   communicates live, or measures RPM; it is not included in the cartridge.
-   `src/rpm_revolution.s` tracks timestamped sector numbers for standard tracks and
-   emits candidate 24-bit intervals only after all distinct sectors are observed;
-   it reports incomplete sets, duplicates and invalid input, and feeds the existing
-   RPM arithmetic. Host tests exercise standard geometries, counter wrap and
-   threshold classification. This is not yet connected to disk capture or the UI.
-   A complete observed set does **not** prove a single revolution: missed headers
-   on successive turns could form a full set over multiple turns. The caller must
-   address this ambiguity and timestamp overflow before using candidates as RPM.
-   The arithmetic and tracker are linked into `build/rpm_test.bin` for host tests,
-   not the cartridge. EasyFlash has a RAM overlay loader; RPM code and acquisition
-   still need integration.
-   Live trace requires a safe protocol for exchanging samples while drive code runs:
-   the existing `drv_run` waits until an interrupt-disabled payload finishes.
+4. **Speed test: implemented** (`S`, see NOTES.md "Speed test"). Host-simulated and
+   verified in headless VICE at 270/300/314 RPM; not yet run on a real drive. Next
+   steps are real-drive validation (a good drive first, then the slow-starting one),
+   tuning the default limits, spin-up warning and the 200 RPM reliability floor, and
+   deciding whether the 6 s rest before the cold start is long enough on a real
+   spindle (spin-down time is unknown). Possible refinements: persistent limits,
+   timing the gap between bursts, a mode that skips the stop.
 Additional head-exerciser context:
    Momentary half-step-and-return and motor-on pulses are implemented but not
    drive-tested. They save and restore the port; the step routines first perform a

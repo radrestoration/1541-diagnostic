@@ -25,7 +25,7 @@ head_manual:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "MANUAL HALF-TRACK EXERCISER"
+        PRINT "Manual Half-Track Exerciser"
         jsr vid_nl
         lda #15
         sta vid_color

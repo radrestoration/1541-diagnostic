@@ -1,6 +1,7 @@
 ; A = 0 match, 1 illegal GCR, 2 wrong block/identity, 3 bad checksum.
 ; Uses only the declared RAM and registers. Ignores the last four bits and
 ; gap/padding, which need not be stable after a sector has been written.
+.ifndef rpm_no_match
 rpm_match_header:
         jsr rpm_decode_header
         bne @return
@@ -12,9 +13,15 @@ rpm_match_header:
         rts
 @wrong: lda #2
         rts
+.endif
 
 ; Validate a header's block type, checksum, track and ID without requiring a
 ; particular sector. On success rpm_decoded+2 holds the sector number.
+.ifdef rpm_any_id
+; Any header with a legal block type, GCR and checksum; the caller checks
+; track and sector.
+rpm_decode_header = rpm_decode_identity
+.else
 rpm_decode_header:
         jsr rpm_decode_identity
         bne @return
@@ -26,6 +33,7 @@ rpm_decode_header:
         rts
 @wrong: lda #2
         rts
+.endif
 
 ; Validate a header and disk ID without requiring a particular track.
 rpm_decode_identity:
@@ -59,12 +67,14 @@ rpm_decode_identity:
         eor rpm_decoded+4
         eor rpm_decoded+5
         bne @checksum
+.ifndef rpm_any_id
         lda rpm_decoded+4
         cmp rpm_target_id2
         bne @wrong
         lda rpm_decoded+5
         cmp rpm_target_id1
         bne @wrong
+.endif
         lda #0
         rts
 @illegal:

@@ -34,7 +34,7 @@ file_performance:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "FILE PERFORMANCE TEST"
+        PRINT "File Performance Test"
         jsr vid_nl
         lda #15
         sta vid_color
@@ -446,9 +446,9 @@ fp_format_prompt:
         jsr draw_screen
         lda #2
         sta vid_color
-        PRINT " FORMAT BEFORE PERFORMANCE TEST"
+        PRINT " Format Before Performance Test"
         jsr vid_nl
-        PRINT " ALL DATA ON THIS DISK WILL BE LOST."
+        PRINT " All data on this disk will be lost."
         jsr vid_nl
         PRINT " Y formats and tests; N/STOP cancels."
         jsr vid_nl

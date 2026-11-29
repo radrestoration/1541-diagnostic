@@ -1,12 +1,12 @@
 .macpack longbranch
 .include "../inc/drive.inc"
-.import draw_screen, sel_present, select_drive_key, comm_fail, print_buffers_busy
-.import print_missing_drive, print_job_media_hint, sector_check_buffers
-.import vid_pstr, vid_nl, vid_hex, key_wait
+.import comm_fail, print_buffers_busy
+.import print_job_media_hint, sector_check_buffers
+.import vid_pstr, vid_nl, vid_hex
 .import drv_write, drv_job, drv_run, drv_read, drv_buf
 .importzp vid_color, sector_state, drv_src, drv_addr, drv_len, job_res
 .importzp run_src, run_len, run_addr, run_wait, run_nres
-.export reverse_knock, reverse_confirm, reverse_wait
+.export reverse_knock, reverse_done
 
 .macro PRINT s
         jsr vid_pstr
@@ -18,40 +18,10 @@ saved_parameters: .res 16
 
 .segment "FILEOVERLAY"
 reverse_knock:
-        jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "REVERSE KNOCK"
-        jsr vid_nl
-        lda #7
-        sta vid_color
-        PRINT " Repeatedly moves toward inner stop."
-        jsr vid_nl
-        PRINT " This stresses the drive mechanism."
-        jsr vid_nl
-        PRINT " Readable disk required to seek T35."
-        jsr vid_nl
-        jsr sel_present
-        bne :+
-        jsr print_missing_drive
-        jsr vid_nl
-:
         lda #15
         sta vid_color
-        PRINT " Y starts; N/STOP cancels."
+        PRINT " Reverse knock: seeking track 35."
         jsr vid_nl
-reverse_confirm:
-        jsr key_wait
-        jsr select_drive_key
-        jcs reverse_knock
-        cmp #'N'
-        jeq reverse_exit
-        cmp #$03
-        jeq reverse_exit
-        cmp #'Y'
-        bne reverse_confirm
-        jsr sel_present
-        beq reverse_confirm
         jsr sector_check_buffers
         bcc @seek
         lda sector_state
@@ -59,7 +29,7 @@ reverse_confirm:
         jne @comm
         jsr print_buffers_busy
         jsr vid_nl
-        jmp reverse_wait
+        jmp reverse_done
 @seek:
         lda #<seek_header
         sta drv_src
@@ -87,7 +57,7 @@ reverse_confirm:
         jsr vid_nl
         lda job_res
         jsr print_job_media_hint
-        jmp reverse_wait
+        jmp reverse_done
 @run:   lda #<DRV_PARAM
         sta drv_addr
         lda #>DRV_PARAM
@@ -149,21 +119,15 @@ reverse_confirm:
 :
         PRINT " Finished; head recalibrated."
         jsr vid_nl
-        jmp reverse_wait
+        jmp reverse_done
 @unknown:
         jsr comm_fail
 @head_unknown:
         PRINT " Head state unknown; power-cycle drive."
         jsr vid_nl
-        jmp reverse_wait
+        jmp reverse_done
 @comm:  jsr comm_fail
-reverse_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr vid_nl
-        jsr key_wait
-reverse_exit:
+reverse_done:
         rts
 
 seek_header: .byte 35,0

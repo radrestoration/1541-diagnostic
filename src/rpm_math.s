@@ -15,7 +15,12 @@ rpm_class:  .res 1
 remainder:  .res 4
 count:      .res 1
 
+; The cartridge links this into the speed-test overlay; host tests use CODE.
+.ifdef RPM_OVERLAY
+.segment "SPEEDOVERLAY"
+.else
 .segment "CODE"
+.endif
 rpm_calculate:
         cld
         lda rpm_period
