@@ -1,4 +1,13 @@
-; Read-only viewer for standard 35-track 1541-format disks.
+; sector.s -- disk tools that talk to DOS through jobs on a 1541-format disk.
+;
+; Resident part: sector viewer, error scan (1541 and 1571 geometry), directory,
+; slow format, validate, timed track-18 read, and the shared helpers
+; sector_check_buffers / sector_init / sector_job / sector_fetch.
+; OVERLAY part: BAM viewer, initialize, DOS format and the alignment check.
+;
+; Every tool first refuses to run while DOS buffers 0-3 are allocated (open
+; files), reports DOS and job errors with their codes, and honours the drive
+; selection keys at interactive points.
 .macpack longbranch
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, select_drive_key
 .import print_missing_drive, print_buffers_busy
@@ -81,7 +90,6 @@ align_track_bad: .res 1
 align_target: .res 1
 align_done: .res 1
 align_row: .res 1
-align_running: .res 1
 align_percent_lo: .res 1
 align_percent_hi: .res 1
 align_percent_divisor: .res 1

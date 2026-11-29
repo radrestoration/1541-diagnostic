@@ -1,3 +1,4 @@
+; rpm_math.s -- used by the speed test (linked into its overlay).
 ; Convert a measured revolution in 1 MHz drive CPU cycles to RPM tenths.
 ; rpm_period is a 24-bit, nonzero cycle count. rpm_low/high are inclusive
 ; 16-bit limits in RPM tenths. C=1 means zero period or invalid limits.

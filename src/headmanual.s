@@ -1,3 +1,6 @@
+; headmanual.s -- manual half-track stepping page (overlay).
+; The head is parked on track 18 through DOS, stepped by short payloads, and
+; always recalibrated through DOS on exit.
 .macpack longbranch
 .include "../inc/drive.inc"
 .import draw_screen, sel_present, select_drive_key, comm_fail, print_buffers_busy

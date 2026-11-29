@@ -1,3 +1,5 @@
+; reverse.s -- reverse knock (overlay). Seeks track 35 through DOS, steps inward
+; against the stop with a payload, then has DOS recalibrate the head.
 .macpack longbranch
 .include "../inc/drive.inc"
 .import comm_fail, print_buffers_busy

@@ -73,9 +73,7 @@ sp_hi:     .res 1
 sp_col:    .res 1
 num:       .res 3           ; 24-bit division
 den:       .res 2
-quo:       .res 3
 rem:       .res 3
-dcount:    .res 1
 
 .segment "SPEEDDATA"
 ev_count:    .res 1

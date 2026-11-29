@@ -1,5 +1,5 @@
 ; Compare header readability at the DOS track and each adjacent half-step.
-; Parameter: sector count, track, ID2, ID1. Results +16..18 are valid
+; Parameters at DRV_PARAM: sector count, track, ID2, ID1. Results +16..18 are valid
 ; captures, +19..21 timeout codes (0, 1 or 2), +22..24 sync attempts,
 ; +25 is the most recently observed center track (zero means none), and
 ; +26..28 count candidate headers (data blocks excluded).

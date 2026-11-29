@@ -1,7 +1,7 @@
 ; Spindle speed trace. One burst of up to P_LIMIT*65536 drive cycles.
 ; A 1541 has no index sensor, so a revolution is the interval between two
-; sightings of the same sector header on track 18 with every other sector of
-; the track seen exactly once in between. A duplicate or an incomplete set
+; sightings of the same sector header with every other sector of that track
+; seen exactly once in between. A duplicate or an incomplete set
 ; restarts the attempt, so a missed header is never reported as a revolution.
 ;
 ; Parameters ($07C0): +0 mode (0 continue, 1 stop the motor, wait, restart it),

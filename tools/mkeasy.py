@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Package the EasyFlash application, reset code and banked RAM-test payloads."""
+"""Package the EasyFlash image (1 MiB, 64 KiB used).
+
+Bank 0: resident program (ROML + ROMH) with the reset stub in the last bytes.
+Bank 1: ROML mirror, the two drive RAM-test payloads, then the 4 KiB file overlay.
+Bank 2: ROML mirror, the 7.5 KiB main overlay.
+Bank 3: ROML mirror, the 8 KiB speed-test overlay.
+Every bank mirrors bank 0's ROML so the NMI handler stays mapped while banking."""
 import pathlib
 import sys
 

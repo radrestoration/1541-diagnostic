@@ -4,7 +4,8 @@
 
 ; key codes returned (PETSCII-like): letters/digits = ASCII upper case,
 ; RETURN $0D, SPACE $20, DEL $14, RUN/STOP $03, HOME $13,
-; F1 $85 F3 $86 F5 $87 F7 $88, F2 $89 F4 $8A F6 $8B F8 $8C,
+; F1 $85 F3 $86 F5 $87 F7 $88; the shifted keys F2 $89 F4 $8A F6 $8B F8 $8C
+; (the C64 has F2/F4/F6/F8 only as Shift+F1/F3/F5/F7),
 ; CRSR down $11 up $91 right $1D left $9D.
 
 .segment "ZEROPAGE"
@@ -29,6 +30,9 @@ keytab:
 
 .segment "CODE"
 
+; testkey: a test hook. A headless harness stores a key code here; key_get and
+; key_wait return it as if pressed. The real scan is covered by test_keys.py.
+;
 ; non-blocking: A = key code of a newly pressed key, or 0.
 ; The Z flag is set to match A (callers use BEQ): the scan itself leaves stale flags.
 key_get:

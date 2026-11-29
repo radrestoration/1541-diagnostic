@@ -1,4 +1,15 @@
-; main.s -- cartridge header, boot, drive scan, menu, baseline test.
+; main.s -- cartridge entry and the resident part of the program.
+;
+; Contains: boot, drive probing, the menu, the fixed screen layout (draw_screen /
+; draw_footer), the two baseline tests, the head exerciser, the 1570/1571 CIA
+; screens, the DOS command console, ROM identification, the overlay loaders and
+; the embedded drive payloads.
+;
+; Memory model: this file and everything resident live in bank 0 of the
+; EasyFlash cartridge ($8000-$BFFF). Larger screens are linked as overlays that
+; are copied into RAM at $1000 on entry (see easy_load_* and cart.cfg), because
+; the C64 RAM test overwrites that RAM and so each entry reloads its overlay.
+; The C64 KERNAL is never called.
 .include "../inc/hw.inc"
 .include "../inc/drive.inc"
 
@@ -158,7 +169,7 @@ menu:
         COLOR C_CYAN
         PRINT "Rad Restoration 1541 Diagnostic v0.1"
         jsr vid_nl
-	jsr vid_nl
+        jsr vid_nl
         COLOR C_WHITE
         PRINT " B  Baseline (no disk needed)"
         jsr vid_nl
@@ -191,8 +202,8 @@ menu:
         PRINT " C  Send DOS command"
         jsr vid_nl
         PRINT " F  Slow format"
-	jsr vid_nl
-	jsr vid_nl
+        jsr vid_nl
+        jsr vid_nl
         PRINT " G  Scan 1571 two-sided disk"
         jsr vid_nl
         PRINT " 7  1571 mode and side"
@@ -1193,7 +1204,8 @@ ui_tick:
         rts
 
 ; ---------------------------------------------------------------------------
-; BASELINE TEST
+; Baseline tests (B: no disk needed, R: disk required). Each check prints a
+; label, then its result in column RES_COL.
 ; Results sit in one column at the end of the label line; any progress dots
 ; printed while the test ran are cleared first.
 RES_COL = 33
@@ -1774,7 +1786,8 @@ drive_viatest:
         rts
 
 ; ---------------------------------------------------------------------------
-; Head bump uses the drive's DOS job and does not change VIA registers.
+; Head exerciser page. Bump, seeks, half-steps and the motor pulse go through DOS
+; jobs or short drive payloads; none leaves the head or port changed afterwards.
 run_head_exerciser:
         jsr draw_screen
         COLOR C_WHITE

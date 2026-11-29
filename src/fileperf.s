@@ -1,4 +1,6 @@
-; EasyFlash file-level performance test. Never replaces an existing file.
+; fileperf.s -- file-level performance test (overlay).
+; Writes a 1,024-byte file over IEC, reads it back and verifies it, scratches
+; it, then times DOS reads on the outer tracks. Never replaces an existing file.
 .macpack longbranch
 .import draw_screen, sel_present, select_drive_key, cache_status, comm_fail, ui_tick
 .import print_missing_drive, print_buffers_busy, print_stat, tod_reset
