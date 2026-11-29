@@ -44,7 +44,7 @@ Every bank mirrors bank 0's ROML so the NMI vector stays mapped while banking.
 |------|--------------|---------|
 | 0 | resident program (`$8000-$BFFF`; about 512 bytes free) | in place |
 | 1 | drive RAM-test payloads (`$A000-$A3F7`), file overlay (`$B000-$BFFF`) | `$0900-$0CFF` (payloads), `$1000-$1FFF` |
-| 2 | main overlay: BAM, initialize, DOS format, alignment, 1571 mode, disk baseline (about 430 bytes free) | `$1000-$2DFF` |
+| 2 | main overlay: BAM, DOS format, alignment, 1571 mode, disk baseline (about 430 bytes free) | `$1000-$2DFF` |
 | 3 | speed overlay: speed screen, drive payload, RPM arithmetic (about 3.6 KB free) | `$1000-$2FFF`; data at `$3000` |
 
 The C64 RAM test overwrites all of these RAM areas, so every menu entry reloads its
@@ -125,7 +125,7 @@ timeout, `$04/$08` timer B. Control byte: `$01/$02` missing A/B interrupt status
 clocked by A, `$80` masked interrupt reported. It checks the ICR status bit, not the
 IRQ line.
 
-**File performance** writes `DIAG-PERF` (type P) on a data channel without the DOS
+**File performance** (after any file write the DOS leaves buffer 3 flagged in `$024F` although no channel owns it, so the outer reads use `sector_init_unchecked`; the guard ran at the start) writes `DIAG-PERF` (type P) on a data channel without the DOS
 overwrite modifier, verifies EOI and every byte on read-back, scratches it with
 `S0:DIAG-PERF` and then reads the outer tracks with DOS jobs. A file-exists status
 stops it without scratching.

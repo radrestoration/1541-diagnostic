@@ -518,7 +518,6 @@ assert sector_action('R', result=3) == [('read', 0x24F, 1), ('write', 6, b'\x1f\
 assert any('DOS job error $03' in row for row in s.screen())
 assert sector_action('R', status=b'74, DRIVE NOT READY,00,00\0') == [('read', 0x24F, 1)]
 assert any('Disk initialization failed' in row for row in s.screen())
-assert any('Check disk and drive; retry' in row for row in s.screen())
 assert sector_action('R', allocated=1) == [('read', 0x24F, 1)]
 assert any('Drive buffers in use' in row for row in s.screen())
 sector_action('M')
@@ -757,7 +756,7 @@ assert any('FILE20' in r for r in s.screen()) and not any('FILE21' in r for r in
 assert any('N next page' in r for r in s.screen()) and s.screen()[22].startswith(' N next page')
 assert s.screen()[23].startswith('Drive 0(8)')
 s.m.m[lbl['testkey']] = ord('N')
-run_directory('dir_done_wait')
+run_directory('dir_wait')
 assert any('FILE34' in r for r in s.screen()), s.screen()
 assert any('664 BLOCKS FREE.' in r for r in s.screen()), s.screen()
 assert ('iec_second', 0xe0, 8) in dir_calls
@@ -1479,36 +1478,7 @@ if True:  # the remaining checks cover the overlay-based screens
         s.m.m[lbl['testkey']] = ord('Q')
         s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
-    s.m.m[lbl['testkey']] = ord('I')
-    s.run_until(lbl['initialize_loop'], limit=s.m.cycles + 5_000_000)
-    assert any('I initializes' in row for row in s.screen())
-    s.m.m[lbl['testkey']] = ord('8')
-    s.m.step()
-    s.run_until(lbl['initialize_loop'], limit=s.m.cycles + 5_000_000)
-    assert s.m.m[lbl['drv_dev']] == 8
-    s.m.m[lbl['testkey']] = ord('I')
-    s.m.step()
-    calls = run_disk_tool({lbl['initialize_loop']})
-    assert calls == [('open', 8), ('read', 0x24f, 1), ('initialize',)], calls
-    assert any('DOS status: 00, OK' in row for row in s.screen())
-    s.m.m[lbl['testkey']] = ord('I')
-    s.m.step()
-    calls = run_disk_tool({lbl['initialize_loop']}, allocated=1)
-    assert calls == [('open', 8), ('read', 0x24f, 1)], calls
-    assert any('buffers in use' in row for row in s.screen())
-    s.m.m[lbl['testkey']] = ord('I')
-    s.m.step()
-    calls = run_disk_tool({lbl['initialize_loop']}, status=b'74, DRIVE NOT READY,00,00\0')
-    assert calls[-1] == ('initialize',)
-    assert any('Disk initialization failed' in row for row in s.screen())
-    s.m.m[lbl['testkey']] = ord('I')
-    s.m.step()
-    calls = run_disk_tool({lbl['initialize_loop']}, failure='open')
-    assert calls == [('open', 8)]
-    assert any('Communication failed' in row for row in s.screen())
-    s.m.m[lbl['testkey']] = ord('Q')
-    s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-    print('PASS BAM bitmap, counts, paging, drive selection, errors and initialization')
+    print('PASS BAM bitmap, counts, paging, drive selection, and errors')
 
     bam71 = bytearray(bam)
     bam71[3] = 0x80
@@ -1562,7 +1532,7 @@ if True:  # the remaining checks cover the overlay-based screens
     run_disk_tool({lbl['bam_wait']}, data=both, job_result=3)
     assert any('BAM read failed: job $03' in r for r in s.screen()), s.screen()
     assert not any('36   2  .###################.' in r for r in s.screen())
-    s.m.m[lbl['testkey']] = ord('R')
+    s.m.m[lbl['testkey']] = ord('8')
     s.m.step()
     run_disk_tool({lbl['bam_loop']}, data=both)
     s.m.m[lbl['testkey']] = ord('B')
@@ -1640,6 +1610,18 @@ if True:  # the remaining checks cover the overlay-based screens
     assert calls == [('open', 8), ('read', 0x24f, 1),
                      ('command', 8, b'N:LONGNAMEABCDEFGH,ID'), ('status', 120)], calls
     assert any('DOS status: 00, OK' in row for row in s.screen())
+    fast_key(ord('Q'), 'menu_wait')
+
+    s.m.m[lbl['testkey']] = ord('Q')
+    s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
+    assert any('Quick Format' in row for row in s.screen())
+    for key in b'QUICK':
+        fast_key(key, 'fast_name_loop')
+    fast_key(13, 'fast_confirm')
+    s.m.m[lbl['testkey']] = ord('Y')
+    s.m.step()
+    calls = run_disk_tool({lbl['fast_wait']})
+    assert ('command', 8, b'N:QUICK') in calls, calls
     fast_key(ord('Q'), 'menu_wait')
 
     for options, expected, last_call in (
@@ -1860,7 +1842,7 @@ if True:  # the remaining checks cover the overlay-based screens
         5: (fmt(5, 5, 75, 81), (5, 2, 2)),
         6: (fmt(6, 6, 81, 6), (5, 7, 7)),
         7: (fmt(7, None, None, None), None),
-        8: (fmt(8, 8, 0, None), (5, 2, None)),
+        8: (fmt(8, 8, 0, 0), (5, 2, 5)),
         18: (fmt(18, 18, 87, 50), (5, 7, 7)),
         19: (fmt(19, 19, 87, 50), (5, 7, 7)),
         35: (fmt(35, 35, 87, 50), (5, 7, 7)),
@@ -1893,7 +1875,7 @@ if True:  # the remaining checks cover the overlay-based screens
     # Any key stops the scan; a timeout is marked with * in red.
     align_start(cancel_after=3, table_timeout=True)
     assert s.screen()[20] == ' Stopped.', s.screen()
-    assert cell(3)[0] == fmt(3, 3, 87, 50, '*', '*'), cell(3)
+    assert cell(3)[0] == fmt(3, 3, 87, 50, '*', ' '), cell(3)
     assert cell(4)[0] == fmt(4, None, None, None)
     got, row, col = cell(3)
     assert s.m.m[0xd800 + row * 40 + col + 9] == 2

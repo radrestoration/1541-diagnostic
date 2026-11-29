@@ -3,6 +3,8 @@
 #   make test        host tests on the 6502 simulator (no emulator needed)
 #   make vice-test   headless VICE 1541 integration run (needs x64sc and c1541)
 #   make clean       remove build/ and diag.crt
+#   make release     versioned zip + SHA256SUMS -> build/release/ (committed tree only)
+#   make publish TAG=v0.1.0   tag, push the tag, GitHub release (gh); DRY=1 previews
 # Needs cc65 (CC65_HOME), python3 and VICE'"'"'s cartconv.
 CC65_HOME ?= $(HOME)/retro/emulators/cc65
 CA65 := $(CC65_HOME)/bin/ca65
@@ -18,7 +20,8 @@ SRCS := main iec drv video keys c64test sector
 
 all: diag.crt
 
-src/refs.inc: tools/mkrefs.py $(wildcard $(DRIVES)/dos*.bin)
+# Regenerated only when the local ROM images change; a fresh clone uses the committed file.
+src/refs.inc: $(wildcard $(DRIVES)/dos*.bin)
 	python3 tools/mkrefs.py $(DRIVES) $@
 
 build/%.bin: drive/%.s inc/drive.inc drive/drv.cfg
@@ -120,4 +123,40 @@ vice-test: diag.crt
 clean:
 	rm -rf build diag.crt
 
-.PHONY: all clean test vice-test
+# --- Releases ------------------------------------------------------------
+# make release                  the zip named with the version, plus VERSION.txt inside it
+#                               and SHA256SUMS -> build/release/ (committed tree only)
+# make publish TAG=v0.1.0       tag it, push the tag, and a GitHub release with that zip
+#                               (gh, logged in); a "-" in the tag makes it a pre-release.
+#                               The release notes are that tag's "## vX.Y.Z" section of
+#                               CHANGELOG.md. DRY=1 prints what it would do.
+# The version is `git describe`: the tag itself on a tagged commit, else tag-N-gHASH.
+ZIP     ?= zip
+VERSION := $(shell git describe --tags --always 2>/dev/null)
+NAME    := 1541-diagnostic
+
+# The release notes are the "## <TAG>" section of CHANGELOG.md (to the next "## "); publish
+# refuses a tag with no section. CHANGELOG.md is kept by hand, newest version first.
+NOTES = awk -v t='$(TAG)' '$$0 ~ "^\#\# \\[?" t "\\]?( |$$)" {p=1; next} /^\#\# /{p=0} p' CHANGELOG.md
+
+release: ## versioned zip + SHA256SUMS -> build/release/ (refuses uncommitted changes)
+	@git diff --quiet HEAD -- || { echo "release: uncommitted changes - commit first"; exit 1; }
+	@test -z "$$(git ls-files --others --exclude-standard)" || { echo "release: untracked files - commit or remove them"; exit 1; }
+	$(MAKE) clean
+	$(MAKE) diag.crt
+	@rm -rf build/release && mkdir -p build/release
+	@printf '%s\n' "$(NAME) $(VERSION)" "commit $$(git rev-parse HEAD)" "built $$(date -u +%Y-%m-%dT%H:%MZ)" > build/release/VERSION.txt
+	$(ZIP) -j -X -q build/release/$(NAME)-$(VERSION).zip diag.crt README.md LICENSE build/release/VERSION.txt
+	cd build/release && sha256sum *.zip > SHA256SUMS
+	@ls -l build/release
+
+publish: ## tag TAG=vX.Y.Z[-rcN], push it, and attach build/release/ to a GitHub release (gh)
+	@test -n "$(TAG)" || { echo "publish: TAG=vX.Y.Z[-rcN] needed"; exit 1; }
+	@git diff --quiet HEAD -- || { echo "publish: uncommitted changes - commit first"; exit 1; }
+	@git rev-parse -q --verify "refs/tags/$(TAG)" >/dev/null && { echo "publish: tag $(TAG) exists"; exit 1; } || true
+	@$(NOTES) | grep -q '[^[:space:]]' || { echo "publish: CHANGELOG.md has no '## $(TAG)' section with text in it"; exit 1; }
+	$(if $(DRY),@echo "would: git tag $(TAG); make release; git push origin $(TAG); gh release create $(TAG) build/release/*.zip build/release/SHA256SUMS --title $(TAG) --notes-file <the '## $(TAG)' section of CHANGELOG.md> $(if $(findstring -,$(TAG)),--prerelease)"; echo "---- release notes ----"; $(NOTES),\
+	  git tag $(TAG) && $(MAKE) release && $(NOTES) > build/release/NOTES.md && git push origin $(TAG) && \
+	  gh release create $(TAG) build/release/*.zip build/release/SHA256SUMS --title $(TAG) --notes-file build/release/NOTES.md $(if $(findstring -,$(TAG)),--prerelease))
+
+.PHONY: all clean test vice-test release publish

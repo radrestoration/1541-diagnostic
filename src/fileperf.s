@@ -6,7 +6,7 @@
 .import print_missing_drive, print_buffers_busy, print_stat, tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl
 .import key_wait, key_get
-.import sector_check_buffers, sector_init, sector_job, sector_count, drv_status, drv_command, drv_open15, drv_wait_status
+.import sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, drv_status, drv_command, drv_open15, drv_wait_status
 .import iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .import iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort, iec_delay_ms
 .importzp drv_dev, drv_src, drv_len, sector_state, iec_eoi, iec_err, vid_color, track, sector, job_res, testkey
@@ -354,7 +354,10 @@ fp_outer:
         sta vid_color
         PRINT " Outer reads; Q/STOP cancels."
         jsr vid_nl
-        jsr sector_init
+        ; The guard passed before this test and both test channels are closed.
+        ; DOS leaves buffer 3 flagged in $024F after a file write, so the
+        ; guard would now report a false positive.
+        jsr sector_init_unchecked
         bcc :+
         lda sector_state
         cmp #4

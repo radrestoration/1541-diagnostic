@@ -177,11 +177,11 @@ m, calls = run([(steady(18), dict(first=1_400_000)), (steady(18), {}), (steady(1
                stop_after=2)
 rows = screen(m)
 assert rows[0] == 'Speed Test'
-assert rows[1] == ' Limits 295.0 to 305.0 RPM  Track 18', rows[:3]
+assert rows[1] == ' Limits 295.0 to 305.0 RPM', rows[:3]
 assert any('Speed OK: all revolutions in limits' in r for r in rows), rows
-assert any('Revs 36' in r and 'Avg 300.0' in r for r in rows), rows
-assert any('Min 299.9' in r and 'Max 300.1' in r and 'Wobble' in r for r in rows), rows
-assert any('First header' in r and '1.4 s' in r for r in rows), rows
+assert any('Turns    36' in r for r in rows) and any('Average  300.0' in r for r in rows), rows
+assert any('Min      299.9' in r for r in rows) and any('Max      300.1' in r for r in rows), rows
+assert not any('First header' in r or 'Wobble' in r for r in rows), rows
 assert [c[0] for c in calls].count('run') == 1 and [c[0] for c in calls].count('exec') == 1
 assert calls[:3] == [('check',), ('init',), ('fetch', 18, 0)] and calls[-1] == ('init',)
 writes = [c for c in calls if c[0] == 'write']
@@ -191,52 +191,26 @@ runs = [c for c in calls if c[0] in ('run', 'exec')]
 assert runs == [('run', 40, 31), ('exec', 16, 31)], runs
 assert m.m[lbl['ev_count']] == 36 and m.m[lbl['burst_no']] == 2
 assert screen(m)[23].startswith('Drive 0(8)')
-assert any('F1/F3 low  F5/F7 high  R again' in r for r in rows)
-# Trace line: time, RPM, flag and bar showing the reading between the limit marks.
-line = next(r for r in rows if r.startswith(' +') and '300.0' in r)
-assert line.endswith('........!.*!........'), line
-assert any(r.startswith('   0.2 ') or r.startswith('   0.') for r in rows) or True
+assert any('R again; other key exits.' in r for r in rows)
+assert any(r.endswith('........!.*!........') for r in rows), rows
 print('PASS healthy trace, parameters, bursts, report and DOS re-initialization')
 
-# --- Colors: in-limit green, out-of-limit red, slow readings grey.
-m, calls = run([([3000, 3100, 2900, 1500, 3000], dict(first=10_000))] * 1 + [([], {})] * 0,
-               stop_after=1)
-rows = screen(m)
-for text, color in (('300.0', 5), ('310.0', 2), ('290.0', 2), ('150.0', 15)):
-    r = next(i for i, row in enumerate(rows) if text in row and row.startswith(' '))
-    col = rows[r].index(text)
-    assert m.m[0xd800 + r * 40 + col] & 15 == color, (text, color, m.m[0xd800 + r * 40 + col])
-assert any('?' in r[13:16] for r in rows), rows
-assert any('<' in r[13:16] for r in rows) and any('>' in r[13:16] for r in rows), rows
-print('PASS trace colors and flags')
+# --- The latest reading is green in limits, red outside, grey when too slow to trust.
+for last, color in ((3000, 5), (3100, 2), (2900, 2), (1500, 15)):
+    m, calls = run([([3000, 3000, 3000, last], dict(first=10_000))], stop_after=1)
+    rows = screen(m)
+    r = next(i for i, row in enumerate(rows) if row.startswith(' Now'))
+    assert m.m[0xd800 + r * 40 + 10] & 15 == color, (last, color, m.m[0xd800 + r * 40 + 10])
+print('PASS latest reading color')
 
-# --- Spin-up timing: statistics start at the first reading within the limits.
+# --- Statistics start at the first reading within the limits.
 quick = [2300, 2600, 2800, 2920, 2990, 3002, 3001, 3000, 2999, 3000, 3001, 3000]
 m, calls = run([(quick, dict(first=1_500_000))], stop_after=1)
 rows = screen(m)
-assert any('Revs 8' in r for r in rows), rows
-assert any('First header' in r and '1.5 s' in r for r in rows), rows
-assert any('In limits at' in r and '1.1 s' in r for r in rows), rows
-assert not any('Slow spin-up' in r for r in rows), rows
+assert any('Turns    8' in r for r in rows), rows
 assert any('Speed OK' in r for r in rows), rows
-slow = [2100] * 3 + [2400] * 3 + [2700] * 4 + [2900] * 2 + [2940] * 2 + [3000] * 4
-m, calls = run([(slow, dict(first=2_500_000))], stop_after=1)
-rows = screen(m)
-assert any('Slow spin-up' in r for r in rows), rows
-assert any('In limits at' in r and '3.' in r for r in rows), rows
-assert any('Revs 4' in r for r in rows), rows
-# Locking in a later burst has no timing from motor-on.
-m, calls = run([([2100] * 6, dict(first=2_500_000)), ([3000] * 6, {})], stop_after=2)
-rows = screen(m)
-assert any('Not in limits in the first burst' in r for r in rows), rows
-print('PASS spin-up timing and warning')
-
-# --- Wobble is (max - min) / average, in tenths of a percent.
-m, calls = run([([2998, 3001, 3003, 3000, 2999, 3004, 3002, 3000], dict(first=1_000_000))], stop_after=1)
-assert any('Min 299.8' in r and 'Max 300.4' in r and 'Wobble   0.2%' in r for r in screen(m)), screen(m)
-m, calls = run([([2950, 3050, 2950, 3050], dict(first=1_000_000))], stop_after=1)
-assert any('Wobble   3.3%' in r for r in screen(m)), screen(m)
-print('PASS wobble figure')
+assert not any('In limits at' in r or 'Slow spin-up' in r for r in rows), rows
+print('PASS spin-up readings excluded')
 
 # --- Verdicts.
 for readings, text in (([2800, 2805, 2795, 2800], 'Too slow'),
@@ -248,24 +222,6 @@ for readings, text in (([2800, 2805, 2795, 2800], 'Too slow'),
     m, calls = run([(readings, dict(first=10_000))], stop_after=1)
     assert any(text in r for r in screen(m)), (text, screen(m))
 print('PASS verdicts')
-
-# --- Adjustable limits recompute the verdict and redraw.
-m, calls = run([([3000, 3010, 3020, 3010, 3000, 3030], dict(first=10_000))], stop_after=1,
-               keys=[0x88, 0x87, 0x87, 0x87, 0x87, 0x87])      # F7 up, then F5 down x5
-rows = screen(m)
-assert rows[1].startswith(' Limits 295.0 to 301.0 RPM'), rows[1]
-assert any('Drifts out of limits' in r for r in rows), rows
-m, calls = run([([3000, 3010, 3020, 3010, 3000, 3030], dict(first=10_000))], stop_after=1,
-               keys=[0x85, 0x86, 0x86])                          # F1 down, F3 up x2
-assert screen(m)[1].startswith(' Limits 296.0 to 305.0 RPM'), screen(m)[1]
-# The lower limit cannot cross the upper one, nor the upper the lower.
-m, calls = run([([3000, 3010, 3020, 3010], dict(first=10_000))], stop_after=1,
-               keys=[0x86] * 12)
-assert screen(m)[1].startswith(' Limits 305.0 to 305.0 RPM'), screen(m)[1]
-m, calls = run([([3000, 3010, 3020, 3010], dict(first=10_000))], stop_after=1,
-               keys=[0x87] * 12)
-assert screen(m)[1].startswith(' Limits 295.0 to 295.0 RPM'), screen(m)[1]
-print('PASS limit adjustment and clamping')
 
 # --- Nothing readable: patient, then a distinct verdict with counters.
 m, calls = run([([], dict(valid=0, sync=0, bad=60))] * 7)
@@ -312,7 +268,6 @@ m, calls = run([(steady(18), dict(first=10_000))], stop_after=1, resync=3)
 rows = screen(m)
 assert any('Drive did not re-initialize' in r for r in rows), rows
 assert any('Communication failed' in r for r in rows), rows
-assert not any('Limits' in r for r in rows), rows      # the error is not drawn over
 print('PASS communication failures')
 
 # --- Event table limit and drive change.

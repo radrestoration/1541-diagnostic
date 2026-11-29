@@ -7,3 +7,4 @@ diagnostic-test.d64
 # Third-party material kept locally for reference only; not part of this project.
 DRIVES/
 orig/
+*.zip

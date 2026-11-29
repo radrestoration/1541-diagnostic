@@ -10,7 +10,7 @@
 ; selection keys at interactive points.
 .macpack longbranch
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, select_drive_key
-.import print_missing_drive, print_buffers_busy
+.import print_missing_drive, print_select_return, print_buffers_busy
 .import tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_goto, vid_clrline
 .importzp vid_color
@@ -22,16 +22,16 @@
 .import key_wait, key_get, key_any
 .importzp testkey
 .export sector_viewer, sector_loop, sector_data, disk_scan, disk_scan_1571, scan_sector, scan_wait
-.export disk_directory, directory_loop, dir_wait, dir_done_wait
+.export disk_directory, directory_loop, dir_wait
 .exportzp dir_bad, dir_opened, dir_eof, dir_count, badlo, badhi
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
 .export disk_performance, performance_loop, performance_wait, performance_select_loop
-.export sector_check_buffers, sector_init, sector_job, sector_count, sector_fetch
+.export sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, sector_fetch
 .exportzp joberr
 .exportzp sector_state, track, sector
-.export disk_bam, bam_loop, bam_wait, disk_initialize, initialize_loop
-.export fast_format, fast_name_loop, fast_id_loop, fast_confirm, fast_wait
+.export disk_bam, bam_loop, bam_wait
+.export fast_format, quick_format, fast_name_loop, fast_id_loop, fast_confirm, fast_wait
 .export alignment_check, alignment_job, alignment_results, alignment_wait, alignment_sectors
 .export alignment_half, alignment_half_keys, alignment_half_wait
 .export alignment_table_next, alignment_table_done, alignment_table_keys, alignment_cell
@@ -99,6 +99,7 @@ align_percent_kind: .res 1
 align_scratch: .res 1
 fast_name_len: .res 1
 fast_id_len: .res 1
+fast_quick: .res 1
 
 .segment "BSS"
 header: .res 2
@@ -244,7 +245,7 @@ sector_draw:
         PRINT " "
         jsr print_stat
         jsr vid_nl
-        PRINT " Check disk and drive; retry."
+        PRINT " Check disk and drive."
         jsr vid_nl
         jmp sector_loop
 @busy: lda #2
@@ -450,7 +451,9 @@ sector_init:
         lda #0
         sta state
         jsr sector_check_buffers
-        bcs @end
+        bcc sector_init_unchecked
+        rts
+sector_init_unchecked:
         lda #2
         sta stage
         jsr drv_init_disk
@@ -469,7 +472,7 @@ sector_init:
         jmp sector_dos
 :
         clc
-@end:   rts
+        rts
 
 sector_check_buffers:
         lda #1
@@ -565,13 +568,8 @@ disk_directory:
         sta dir_eof
         sta dir_bad
         jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp dir_wait
-:       jsr sector_check_buffers
+        jeq dir_wait
+        jsr sector_check_buffers
         bcc @buffers_free
         lda sector_state
         cmp #5
@@ -715,23 +713,10 @@ dir_end:
         jcs dir_error
         jsr dir_close
         jcs dir_error
-        PRINT " End of directory. Q exits."
-        jmp dir_done_wait
+        jmp dir_wait
 dir_exit:
         jsr dir_close
         jcs dir_error
-        rts
-dir_done_wait:
-        jsr key_wait
-        jsr select_drive_key
-        bcc :+
-        jmp disk_directory
-:
-        cmp #'Q'
-        beq :+
-        cmp #$03
-        bne dir_done_wait
-:
         rts
 
 dir_talk:
@@ -807,9 +792,7 @@ dir_error:
         jsr comm_fail
 
 dir_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
+        jsr print_select_return
         jsr key_wait
         jsr select_drive_key
         bcc :+
@@ -826,13 +809,7 @@ disk_bam:
         PRINT "BAM (1541/1571 Format)"
         jsr vid_nl
         jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp bam_wait
-:
+        jeq bam_wait
         jsr sector_init
         bcc :+
         jsr bam_error
@@ -1105,66 +1082,21 @@ bam_error:
         jmp comm_fail
 
 bam_wait:
-        lda #15
-        sta vid_color
-        PRINT " R retries; Q exits."
-@key:   jsr key_wait
-        jsr select_drive_key
-        bcs @retry
-        cmp #'R'
-        beq @retry
-        cmp #'Q'
-        beq @exit
-        cmp #$03
-        bne @key
-@exit:  rts
-@retry: jmp disk_bam
-
-disk_initialize:
-        jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Initialize Disk"
-        jsr vid_nl
-        jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp initialize_loop
-:
-        lda #15
-        sta vid_color
-        PRINT " I initializes; Q exits."
-        jsr vid_nl
-initialize_loop:
+        jsr print_select_return
         jsr key_wait
         jsr select_drive_key
-        bcc :+
-        jmp disk_initialize
-:
-        cmp #'Q'
-        beq @exit
-        cmp #$03
-        beq @exit
-        cmp #'I'
-        bne initialize_loop
-        jsr sel_present
-        beq initialize_loop
-        jsr sector_init
-        bcc @ok
-        jsr bam_error
-        jmp initialize_loop
-@ok:    lda #1
-        sta vid_color
-        PRINT " DOS status: "
-        jsr print_stat
-        jsr vid_nl
-        jmp initialize_loop
-@exit:  rts
+        bcs @retry
+        rts
+@retry: jmp disk_bam
 
 fast_format:
+        lda #0
+        sta fast_quick
+        beq fast_start
+quick_format:
+        lda #1
+        sta fast_quick
+fast_start:
         lda #0
         sta fast_name_len
         sta fast_id_len
@@ -1176,8 +1108,7 @@ fast_name_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DOS Format"
-        jsr vid_nl
+        jsr fast_title
         jsr sel_present
         bne :+
         lda #2
@@ -1188,7 +1119,7 @@ fast_name_draw:
 @missing:
         jsr key_wait
         jsr select_drive_key
-        bcs fast_format
+        bcs fast_start
         cmp #$03
         bne @missing
         rts
@@ -1197,8 +1128,15 @@ fast_name_draw:
         sta vid_color
         PRINT " All data on disk will be erased."
         jsr vid_nl
+        lda fast_quick
+        beq :+
+        PRINT " Disk must already be formatted."
+        jsr vid_nl
+        jmp @mode
+:
         PRINT " DOS uses current drive mode."
         jsr vid_nl
+@mode:
         lda #15
         sta vid_color
         PRINT " Name (1-16): "
@@ -1217,7 +1155,7 @@ fast_name_draw:
         jsr vid_nl
 fast_name_loop:
         jsr fast_key
-        jcs fast_format
+        jcs fast_start
         cmp #$03
         beq @exit
         cmp #$14
@@ -1242,6 +1180,10 @@ fast_name_loop:
         beq fast_name_loop
         lda #0
         sta fast_id_len
+        lda fast_quick
+        beq :+
+        jmp fast_quick_accept
+:
         jmp fast_id_draw
 @exit:  rts
 
@@ -1249,8 +1191,7 @@ fast_id_draw:
         jsr draw_screen
         lda #1
         sta vid_color
-        PRINT "DOS Format"
-        jsr vid_nl
+        jsr fast_title
         lda #2
         sta vid_color
         PRINT " All data on disk will be erased."
@@ -1283,7 +1224,7 @@ fast_id_draw:
         jsr vid_nl
 fast_id_loop:
         jsr fast_key
-        jcs fast_format
+        jcs fast_start
         cmp #$03
         jeq fast_exit
         cmp #$14
@@ -1314,6 +1255,7 @@ fast_id_loop:
         sta fast_command+3,x
         lda fast_command+20
         sta fast_command+4,x
+fast_quick_accept:
         jsr vid_nl
         lda #2
         sta vid_color
@@ -1322,7 +1264,7 @@ fast_id_loop:
 fast_confirm:
         jsr key_wait
         jsr select_drive_key
-        jcs fast_format
+        jcs fast_start
         cmp #'N'
         jeq fast_exit
         cmp #$03
@@ -1346,7 +1288,11 @@ fast_confirm:
         sta drv_src+1
         lda fast_name_len
         clc
-        adc #5
+        adc #2
+        ldx fast_quick
+        bne :+
+        adc #3
+:
         sta drv_len
         lda #0
         sta drv_len+1
@@ -1385,8 +1331,17 @@ fast_wait:
         PRINT " Press any key."
         jsr key_wait
         jsr select_drive_key
-        jcs fast_format
+        jcs fast_start
 fast_exit: rts
+
+fast_title:
+        lda fast_quick
+        bne :+
+        PRINT "DOS Format"
+        jmp vid_nl
+:
+        PRINT "Quick Format"
+        jmp vid_nl
 
 ; Carry means drive changed; F3 escapes the four drive-selection digits.
 fast_key:
@@ -1770,6 +1725,11 @@ alignment_cell:
         lda #1
         sta align_percent_kind
         ldx align_row
+        lda align_center_attempts,x
+        and #$7f
+        bne :+
+        inc align_percent_kind  ; nothing read at the centre: show a dash
+:
         lda align_between,x
         pha
         lda align_between_attempts,x
@@ -2169,8 +2129,22 @@ alignment_table_percent:
         txa
         and #$7f
         sta align_percent_divisor
+        lda align_percent_kind
+        beq :+
+        lda #0                  ; a timeout half a track out is expected
+        sta align_percent_flag
+:
+        lda align_percent_divisor
         bne @calculate
-        PRINT "  -"
+        lda align_percent_kind
+        cmp #1
+        bne @dash
+        lda #5                  ; nothing readable between tracks is 0%
+        sta vid_color
+        lda #0
+        jsr print_pad3
+        jmp @timeout
+@dash:  PRINT "  -"
         jmp @timeout
 @calculate:
         lda #0

@@ -29,7 +29,7 @@
 .import sector_fetch, sector_init, sector_data
 .importzp joberr, track, sector
 .import sector_viewer, disk_scan, disk_scan_1571, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
-.import disk_bam, disk_initialize, fast_format, alignment_check, file_performance, reverse_knock, head_manual
+.import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_manual
 .import speed_test
 .import pl_ciatest, pl_ciatest_end
 .importzp sector_state
@@ -89,7 +89,7 @@ ovl_pages: .res 1
 .export mode1571_loop, cia_wait, cia_selected, cia_active_prompt, cia_active_confirm, cia_active_wait
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
-.export cache_status, comm_fail, print_stat, tod_reset, print_missing_drive, print_buffers_busy
+.export cache_status, comm_fail, print_stat, tod_reset, print_missing_drive, print_select_return, print_buffers_busy
 .export print_job_media_hint
 .export drive_ramtest, drive_viatest, res_ok, nmi, run_baseline, sensors, bl_summary, rom_test
 .export easy_stage_ramtests, easy_ram_ok, easy_load_overlay
@@ -193,15 +193,11 @@ menu:
         jsr vid_nl
         PRINT " M  Show disk BAM"
         jsr vid_nl
-        PRINT " I  Initialize disk"
-        jsr vid_nl
-        PRINT " K  DOS format"
+        PRINT " Q/F  Quick/Slow format"
         jsr vid_nl
         PRINT " L  Validate disk (destructive)"
         jsr vid_nl
         PRINT " C  Send DOS command"
-        jsr vid_nl
-        PRINT " F  Slow format"
         jsr vid_nl
         jsr vid_nl
         PRINT " G  Scan 1571 two-sided disk"
@@ -271,15 +267,15 @@ menu_wait:
         jsr easy_load_overlay
         jsr disk_bam
         jmp menu
-:       cmp #'I'
-        bne :+
-        jsr easy_load_overlay
-        jsr disk_initialize
-        jmp menu
 :       cmp #'K'
         bne :+
         jsr easy_load_overlay
         jsr fast_format
+        jmp menu
+:       cmp #'Q'
+        bne :+
+        jsr easy_load_overlay
+        jsr quick_format
         jmp menu
 :       cmp #'L'
         bne :+
@@ -1540,6 +1536,13 @@ comm_fail:
         jsr vid_nl
         rts
 
+print_select_return:
+        lda #15
+        sta vid_color
+        PRINT " Select drive or any other key"
+        jsr vid_nl
+        PRINT " to return to menu."
+        rts
 print_missing_drive:
         PRINT " No drive at selected unit."
         rts

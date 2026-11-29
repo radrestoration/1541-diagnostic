@@ -10,15 +10,21 @@ screen, keyboard and bit-banged IEC code, so a damaged KERNAL cannot hide a driv
 fault. Small 6502 programs ("payloads") are sent into the drive's RAM, run there,
 and their results read back.
 
-> **Status: work in progress, mostly untested on real drives.** The code is covered by
+> **Status: alpha (v0.1).** The code is covered by
 > a host 6502 simulator and, for the 1541, by headless VICE with the real drive ROM.
 > Real-drive testing has only just begun. See [Verification status](#verification-status).
 > Several functions write to disks or stress the mechanism; see [Safety](#safety).
+>
+> This is an early version - there is a lot of inconsistency in the User Interface, 
+> and only some of the functions are tested on real hardware. I don't recommend trusting
+> its present results or using on floppies where you care about the contents. 
 
-The project is clean-room. Nothing is copied from World of Jani's 1541 Diagnostic
-Cartridge, Zibri's speed test, Commodore code or magazine listings; behaviour comes
-from public documentation and from reading the drive and KERNAL ROMs to learn the
-protocols. A `LICENSE` file (MIT is intended) has not been added yet.
+The project is clean-room. Although heavily inspired by, no code is copied from 
+World of Jani's 1541 Diagnostic Cartridge, Zibri's speed test, Commodore code or 
+magazine listings; behaviour comes from public documentation and from reading the 
+drive and KERNAL ROMs to learn the protocols. 
+
+Released under the [MIT License](LICENSE).
 
 ## Requirements and build
 
@@ -31,6 +37,8 @@ make             # build diag.crt (EasyFlash)
 make test        # host tests on the 6502 simulator; no emulator needed
 make vice-test   # headless VICE 1541 integration run on temporary disk images
 make clean
+make release     # versioned zip + SHA256SUMS in build/release/ (committed tree only)
+make publish TAG=v0.1.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
 ```
 
 `DRIVES/` (reference drive ROM images) and `orig/` (the Jani cartridge, as a
@@ -88,11 +96,10 @@ Drive 0(8)  0(9)  1(0)  1(1)  (P)robe    <- row 23: drive selector (fixed)
 | A | Alignment check | yes (reference disk) | no |
 | W | File performance test | yes | **yes** |
 | M | Show disk BAM | yes | no |
-| I | Initialize disk | yes | no |
-| K | DOS format | yes | **erases** |
+| Q | Quick format (no ID; disk must already be formatted) | yes | **erases** |
 | L | Validate disk | yes | **changes** |
 | C | Send DOS command | yes | **possibly** |
-| F | Slow format | yes | **erases** |
+| F | Slow format (listed with Q as `Q/F`) | yes | **erases** |
 | 7 | 1571 mode and side | no | no |
 | 6 | 1570/1571 CIA timers (passive; `T` then runs an active test) | no | no |
 
@@ -114,31 +121,29 @@ mechanism and runs without confirmation), **M** manual half-track stepping (F1/F
 step, F5/F7 motor, Q recalibrates and leaves). Switching drives updates the footer
 without redrawing the page.
 
-**Speed test (S).** Stops the spindle, waits about 6 s, restarts it and prints one
-line per measured revolution from motor-on: time, RPM, a flag and a bar showing the
-reading against the limits (green within, red outside, grey slow). A 1541 has no
-index sensor, so a revolution is the interval between two sightings of the same
-sector header with every other sector of the track seen exactly once in between; a
-missed or duplicate header restarts the attempt rather than being reported as a
-revolution. Readings below 200 RPM are shown with `?` and left out of the figures.
-It needs no working DOS (DOS is only asked to park the head on track 18, and if it
-cannot read the disk the test goes on). The report gives revolutions, average, min,
-max, wobble, time of the first header and of the first in-limits reading (slow
-spin-up is flagged above 3.0 s), and a verdict: Speed OK, Too slow, Too fast,
-Unstable, Drifts out of limits, too few revolutions or only slow readings. With nothing
-readable it keeps trying for about 25 s, then reports header, no-sync and bad counts
-with a hint (no sync suggests no disk, a stopped motor or a read-electronics fault).
-Limits default to 295.0-305.0 RPM; F1/F3 move the lower limit and F5/F7 the upper
-one, 1 RPM per press, and the report redraws. Any key stops the trace; R repeats. The
-trace arrives in bursts of a few seconds (the drive cannot talk while a burst runs);
-only the first burst is timed from motor-on, later ones are marked `+`.
+**Speed test (S).** Stops the spindle, waits about 6 s (the page says *Spinning up*),
+restarts it and shows a running display: the latest reading (green within the limits,
+red outside, grey if too slow to trust) with a bar against the limits, then average,
+min, max and the number of turns, and a verdict once three revolutions are in: Speed
+OK, Too slow, Too fast, Unstable, Drifts out of limits, too few revolutions or only
+slow readings. A 1541 has no index sensor, so a revolution is the interval between two
+sightings of the same sector header with every other sector of the track seen exactly
+once in between; a missed or duplicate header restarts the attempt. Readings below 200
+RPM are left out of the figures, as are readings before the first one within the
+limits (spin-up). It needs no working DOS (DOS only parks the head on track 18; if it
+cannot read the disk the test goes on). With nothing readable it keeps trying for about
+25 s, then reports header, no-sync and bad counts with a hint (no sync suggests no
+disk, a stopped motor or a read-electronics fault). The limits are fixed at
+295.0-305.0 RPM. Any key stops the test; R repeats. The display refreshes every few
+seconds, because the drive cannot talk while a burst of measurements runs.
 
 **Alignment check (A).** Needs a known-good 1541 disk formatted on an aligned drive.
 Starts at once, drawing all 35 tracks in two columns (`Tr Rd On% Btw%`) and filling
 each row in as it is read; any key stops it. *Rd* is the track whose header was
 actually read (green when it matches); *On%* is valid headers among candidate headers
-at the track centre; *Btw%* the same half a track inward (best near 0). `*` marks a
-capture timeout, `-` no candidates. Afterwards **H** gives a detailed centre / out /
+at the track centre; *Btw%* the same half a track inward (best near 0; nothing
+readable there counts as 0). `*` marks a capture timeout at the centre, `-` no
+candidates. Afterwards **H** gives a detailed centre / out /
 in comparison on tracks 2, 18 and 34 and **S** a two-pass DOS read check of every
 sector. These are observations, not calibrated alignment limits; the colours are
 display thresholds. Read errors can have causes other than alignment.
@@ -148,11 +153,11 @@ M 35/70-track layout). *E* and *G* read every sector (683 / 1366) and count erro
 Q or RUN/STOP cancels between sectors. *T* times DOS reads of track 18 (includes IEC
 and DOS overhead; not RPM). *D* lists the directory 21 lines per page through DOS
 channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` free,
-`#` used, `!` count mismatch; A/B side; N/P pages). *I* sends a DOS initialize.
+`#` used, `!` count mismatch; A/B side; N/P pages).
 1571 two-sided operations need the drive already in 1571 mode; `7` sends the mode and
 side commands (A-D).
 
-**Destructive tools.** *K* is a DOS format with an editable name and ID. *F* is a slow
+**Destructive tools.** *Q* is a DOS quick format (`N:name` without an ID): it clears the BAM and directory of an already formatted disk and fails otherwise. *K*, not listed in the menu, is a full DOS format with an editable name and ID. *F* is a slow
 format: DOS format, then reads, rewrites and verifies every sector (683 or 1366),
 stopping on the first failure. *L* is DOS validate. *W* writes a 1,024-byte file
 (`DIAG-PERF`), reads it back, verifies it and scratches it (the scratch removes every
@@ -170,7 +175,7 @@ line, ports, TOD or serial I/O.
 
 ## Safety
 
-- **Erase/overwrite:** K, F, W (with F), L and any command typed into C. A disk you
+- **Erase/overwrite:** K, Q, F, W (with F), L and any command typed into C. A disk you
   care about must not be in the drive.
 - **Mechanical stress:** reverse knock steps against the inner stop; the head state is
   uncertain if it is interrupted, and the screen says to power-cycle then.
@@ -199,19 +204,14 @@ success, and VICE cannot inject faults.
 | Alignment detail (H) | yes | between-track sample timed out | no |
 | Sector viewer, error scan | yes | yes | no |
 | Directory | yes | yes | no |
-| Timed read, BAM, initialize | yes | no | no |
-| File performance | yes | write/read/scratch yes; outer-track reads fail (see below) | no |
+| Timed read, BAM | yes | no | no |
+| File performance | yes | write, read, scratch, outer reads | no |
 | Slow format | yes | first sector only | no |
 | DOS format, validate, command console | yes | no | no |
 | 1570/1571 features, CIA tests | yes | no | no |
 
 ## Known issues
 
-- **File performance, outer-track reads (VICE):** after the file is scratched, the
-  buffer-in-use guard sees DOS allocation byte `$024F = $F8` (buffer 3 allocated), so
-  the timed reads on tracks 1 and 35 do not start. The guard has deliberately not been
-  bypassed; the owner of buffer 3 is not understood. `make vice-test` reports this as a
-  failure.
 - **Startup probe hang on a C128 (reported):** with no drive and with one drive on unit
   9. Not reproduced in x128 (`-go64`). All CIA1 timer waits now have a software bound,
   startup warns if the timer never counts, and the probe shows progress dots; the
@@ -224,16 +224,13 @@ success, and VICE cannot inject faults.
 
 Not yet implemented:
 
-1. **Accelerated formatter.** `K` is a standard DOS format and `F` is DOS format plus
-   verification; a genuinely faster formatter is not written.
-2. **Reliable motor-on control** in the head exerciser (see above).
-3. **1570/1571 specifics:** MFM and burst-mode tests, a second-head alignment check,
+1. **Reliable motor-on control** in the head exerciser (see above).
+2. **1570/1571 specifics:** MFM and burst-mode tests, a second-head alignment check,
    a full 6526 test (IRQ line, ports, TOD, serial), 1571CR support, and checking
    side-2 handling on real D71 media. The 1571 pages are host-simulated only.
-4. **C128-native version.** One image cannot carry both C64 and C128 cartridge headers
+3. **C128-native version.** One image cannot carry both C64 and C128 cartridge headers
    (their signatures clash at `$8007`), so this would be a separate image.
-5. **LICENSE** (MIT intended; the copyright holder's name is needed).
-6. **Persisting reference data** for the alignment check, so one drive can be compared
+4. **Persisting reference data** for the alignment check, so one drive can be compared
    with another.
 
 Decided but waiting:
@@ -246,7 +243,7 @@ To validate on hardware (everything marked "no" above), in this order: baseline 
 on a good drive with a disk, speed test, alignment, then the same on the problem drive;
 destructive tools only with disposable disks.
 
-To investigate: the file-performance buffer-3 issue; the C128 probe hang; the real
+To investigate: the C128 probe hang; the real
 "Drive DOS" status; whether the 6 s spindle rest before the speed test is long enough
 on a real drive; the 200 RPM reliability floor and the default speed limits; whether
 the alignment percentages need calibration against known-good and known-bad drives.
