@@ -33,7 +33,7 @@ Released under the [MIT License](LICENSE).
 </p>
 <p align="center">
   <img src="screenshots/alignment.png" alt="Alignment check" width="30%">
-  <img src="screenshots/directory.png" alt="Directory" width="30%">
+  <img src="screenshots/scan.png" alt="Disk error scan" width="30%">
   <img src="screenshots/viewer.png" alt="Sector viewer" width="30%">
 </p>
 
@@ -77,15 +77,20 @@ Rad Restoration 1541 Diagnostic v0.1
                                          <- main menu: one line per tool
  B  Baseline (no disk needed)
  ...
-Drive 0(8)  0(9)  1(0)  1(1)  (P)robe    <- row 23: drive selector (fixed)
+Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 00, OK,00,00                             <- row 24: last DOS status of that drive
 ```
 
 - **Pages** have the topic as their title; only the main menu shows the cartridge
   title. Rows 23 and 24 never scroll.
 - **Drive selection:** the keys **8 9 0 1** select unit 8, 9, 10, 11 wherever a page
-  is waiting for a key. White = answered the probe, dark = absent, reverse = selected.
-  **P** (main menu) probes the four units again.
+  is waiting for a key. Each unit (08-11) sits on a background: green if the drive answered the probe, dark grey if not. The key digit is brighter, and yellow on the selected drive. `Probe` always has a light grey background. The menu is drawn first, so you see *Scanning units 8-11* and the drives light up as they answer.
+  **P** (main menu) probes the four units again. While a probe runs, row 24 shows
+  *Scanning units 8-11* (drives light up as they answer); the selected drive's status appears when it is done.
+- **Leaving a page:** any key that is not one of the page's commands exits it (or
+  cancels a test that is running). A page that ends says *Select drive or any other key
+  to return to menu*. Destructive tools need an explicit **Y**; any other key cancels.
+  Text entry (format name, DOS command, manual stepping) keeps STOP as its exit.
 - **Function keys:** the C64's F2/F4/F6/F8 are Shift+F1/F3/F5/F7; the head exerciser
   lists them by their F-number.
 - Results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
@@ -128,28 +133,29 @@ observe it); the raw write-protect and sync sensor bits.
 1541 format byte), seeks to tracks 18, 35 and 1, half-steps in both directions, and
 the sensors. Every failure counts, since a readable disk is expected.
 
-**Head exerciser (H).** F1 bump, F3/F4 seek track 18/35, F5 LED pulse, F7 and F6
-half-step out/in and return, F2 motor pulse, **K** reverse knock (seeks track 35, steps
+**Head exerciser (H).** F1 bump, F2 motor pulse, F3/F4 seek track 18/35, F5 LED
+pulse, F6 and F7 half-step in/out and return, **K** reverse knock (seeks track 35, steps
 inward against the stop 20 times, has DOS recalibrate: it deliberately stresses the
 mechanism and runs without confirmation), **M** manual half-track stepping (F1/F3
-step, F5/F7 motor, Q recalibrates and leaves). Switching drives updates the footer
+step, F5/F7 motor, any other key recalibrates and leaves). Switching drives updates the footer
 without redrawing the page.
 
-**Speed test (S).** Stops the spindle, waits about 6 s (the page says *Spinning up*),
-restarts it and shows a running display: the latest reading (green within the limits,
-red outside, grey if too slow to trust) with a bar against the limits, then average,
-min, max and the number of turns, and a verdict once three revolutions are in: Speed
-OK, Too slow, Too fast, Unstable, Drifts out of limits, too few revolutions or only
-slow readings. A 1541 has no index sensor, so a revolution is the interval between two
-sightings of the same sector header with every other sector of the track seen exactly
-once in between; a missed or duplicate header restarts the attempt. Readings below 200
-RPM are left out of the figures, as are readings before the first one within the
-limits (spin-up). It needs no working DOS (DOS only parks the head on track 18; if it
-cannot read the disk the test goes on). With nothing readable it keeps trying for about
-25 s, then reports header, no-sync and bad counts with a hint (no sync suggests no
-disk, a stopped motor or a read-electronics fault). The limits are fixed at
-295.0-305.0 RPM. Any key stops the test; R repeats. The display refreshes every few
-seconds, because the drive cannot talk while a burst of measurements runs.
+**Speed test (S).** Shows the speed straight away and keeps measuring until a key is
+pressed: the latest reading in RPM (green within the limits, red outside, grey if too
+slow to trust) with a bar against the limits, then the average, minimum and maximum of
+the last ten readings, the number of turns, and a verdict from the third reading on:
+Speed OK, Too slow, Too fast, Unstable, too few revolutions or only slow readings. The
+motor is not stopped first, so a drive that is still spinning up shows its low readings
+rather than being given up on. A 1541 has no index sensor, so a revolution is the
+interval between two sightings of the same sector header with every other sector of the
+track seen exactly once in between; a missed or duplicate header restarts the attempt.
+Readings below 200 RPM are left out of the figures. It needs no working DOS (DOS only
+parks the head on track 18; if it cannot read the disk the test goes on and the page
+shows what DOS reported, so a read problem is not mistaken for a speed problem). While
+nothing can be measured it shows header, no-sync and bad-block counts with a hint (no
+sync suggests no disk, a stopped motor or a read-electronics fault). The limits are
+fixed at 295.0-305.0 RPM. R repeats. The drive cannot talk while a burst of measurements
+runs, so the display refreshes about once a second.
 
 **Alignment check (A).** Needs a known-good 1541 disk formatted on an aligned drive.
 Starts at once, drawing all 35 tracks in two columns (`Tr Rd On% Btw%`) and filling
@@ -163,8 +169,8 @@ sector. These are observations, not calibrated alignment limits; the colours are
 display thresholds. Read errors can have causes other than alignment.
 
 **Disk tools.** *V* views all 256 bytes of a sector (T/U track, S/A sector, N/P page,
-M 35/70-track layout). *E* and *G* read every sector (683 / 1366) and count errors;
-Q or RUN/STOP cancels between sectors. *T* times DOS reads of track 18 (includes IEC
+M 35/70-track layout). *E* and *G* read every sector (683 / 1366) and show a table with one cell per
+track (OK, or its bad-sector count) and the first bad sector's job code; any key stops. *T* times DOS reads of track 18 (includes IEC
 and DOS overhead; not RPM). *D* lists the directory 21 lines per page through DOS
 channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` free,
 `#` used, `!` count mismatch; A/B side; N/P pages).
@@ -258,8 +264,7 @@ on a good drive with a disk, speed test, alignment, then the same on the problem
 destructive tools only with disposable disks.
 
 To investigate: the C128 probe hang; the real
-"Drive DOS" status; whether the 6 s spindle rest before the speed test is long enough
-on a real drive; the 200 RPM reliability floor and the default speed limits; whether
+"Drive DOS" status; the 200 RPM reliability floor and the default speed limits; whether
 the alignment percentages need calibration against known-good and known-bad drives.
 
 ## Repository layout

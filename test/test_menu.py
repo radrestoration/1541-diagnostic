@@ -76,7 +76,7 @@ assert not any('No drive answered' in r for r in s.screen()), s.screen()
 assert not any('CRSR LEFT/RIGHT' in r for r in s.screen()), s.screen()
 assert not any('select drive 8 9 10 11' in r for r in s.screen())
 assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.1'
-assert s.screen()[23] == 'Drive 0(8)  0(9)  1(0)  1(1)  (P)robe'
+assert s.screen()[23] == 'Drive  08   09   10   11   Probe'
 assert not any('P  Probe' in row for row in s.screen())
 assert any('B  Baseline (no disk needed)' in row for row in s.screen())
 assert any('R  Baseline (disk required)' in row for row in s.screen())
@@ -90,14 +90,13 @@ if not any('H  Head exerciser' in r for r in s.screen()):
 s.down = {'B'}
 s.run_cycles(2_000_000)
 assert any('Baseline (No Disk)' in r for r in s.screen()), 'baseline did not open'
-assert any('This drive did not answer' in r for r in s.screen()), 'missing-drive warning absent'
+assert any('Select drive or any other key' in r for r in s.screen()), s.screen()
 s.down = set()
 s.m.m[lbl['found']] = 2
 s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
 assert any('R disk required' in r for r in s.screen())
-assert not any('This drive did not answer' in r for r in s.screen())
 print('PASS baseline reports missing drive')
 
 # Exercise the real key scanner and menu dispatch with a simulated present drive.
@@ -217,9 +216,12 @@ for key, unit in (('9', 9), ('0', 10), ('1', 11), ('8', 8)):
     assert s.screen()[:23] == before
     index = unit - 8
     for drive in range(4):
-        pos = 0x400 + 23 * 40 + 6 + drive * 6
-        assert bool(s.m.m[pos] & 0x80) == (drive == index)
-        assert s.m.m[0xd800 + 23 * 40 + 6 + drive * 6] == 1
+        pos = 0x400 + 23 * 40 + 6 + drive * 5
+        color = 0xd800 + 23 * 40 + 6 + drive * 5
+        present = bool(s.m.m[lbl['found']] >> drive & 1)
+        assert all(s.m.m[pos + i] & 0x80 for i in range(4))             # always on a background
+        assert s.m.m[color] == s.m.m[color + 3] == s.m.m[color + 1] == (5 if present else 11)
+        assert s.m.m[color + 2] == (7 if drive == index else (13 if present else 12))
 s.m.m[lbl['found']] = 1
 s.down = set()
 s.run_cycles(20_000)
@@ -490,7 +492,6 @@ assert calls == [('read', 0x24F, 1), ('write', 6, b'\x12\x00'), ('job', 0x80, 0)
 assert s.m.m[lbl['sector_data']:lbl['sector_data'] + 256] == bytes(range(256))
 assert sector_action('9') == []
 assert s.m.m[lbl['drv_dev']] == 9
-assert any('Press R to read' in r for r in s.screen()), s.screen()
 s.m.m[lbl['testkey']] = ord('8')
 s.m.step()
 s.run_until(lbl['sector_loop'], limit=s.m.cycles + 5_000_000)
@@ -515,7 +516,7 @@ for _ in range(6):
 sector_action('A')
 assert any('Track 31  Sector 16' in row for row in s.screen())
 assert sector_action('R', result=3) == [('read', 0x24F, 1), ('write', 6, b'\x1f\x10'), ('job', 0x80, 0)]
-assert any('DOS job error $03' in row for row in s.screen())
+assert any('Read failed: job $03' in row for row in s.screen())
 assert sector_action('R', status=b'74, DRIVE NOT READY,00,00\0') == [('read', 0x24F, 1)]
 assert any('Disk initialization failed' in row for row in s.screen())
 assert sector_action('R', allocated=1) == [('read', 0x24F, 1)]
@@ -572,19 +573,24 @@ while True:
         m.o_RTS('imp', None)
     else:
         m.step()
-    if m.pc == lbl['key_wait'] and any('Scan complete' in row for row in s.screen()):
+    if m.pc == lbl['scan_wait']:
         break
     if m.cycles > end:
         raise Halt('disk scan did not finish, pc=%04X' % m.pc)
 expected = [(t, sec) for t in range(1, 36)
             for sec in range(21 if t <= 17 else 19 if t <= 24 else 18 if t <= 30 else 17)]
 assert jobs == expected, 'scan did not visit exactly the 683 standard sectors'
-assert any('Bad sectors: $0002' in row for row in s.screen()), 'bad-sector count incorrect'
+assert any('Bad: 2 first T1 S0 job $03' in row for row in s.screen()), 'bad-sector count incorrect'
+rows = s.screen()
+assert rows[0] == 'Disk Error Scan - 1541 single-sided' and rows[1].startswith('Tr Result'), rows[:2]
+assert rows[2].startswith(' 1  1') and rows[3].startswith(' 2 OK'), rows[:4]
+assert rows[18][20:25] == '35  1' and rows[2][20:25] == '19 OK', rows[18]
+assert rows[19].startswith('18 OK'), rows[19]
 s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
 assert any('R scans' in row for row in s.screen())
-assert not any('Bad sectors:' in row for row in s.screen())
+assert not any('Bad:' in row for row in s.screen())
 s.m.m[lbl['testkey']] = ord('8')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
@@ -617,7 +623,7 @@ while True:
         m.o_RTS('imp', None)
     else:
         m.step()
-    if m.pc == lbl['key_wait'] and any('Scan cancelled' in row for row in s.screen()):
+    if m.pc == lbl['scan_wait']:
         break
     if m.cycles > end:
         raise Halt('disk scan did not cancel, pc=%04X' % m.pc)
@@ -663,7 +669,10 @@ expected = [(t, sec) for t in range(1, 71)
                              19 if (t - 1) % 35 + 1 <= 24 else
                              18 if (t - 1) % 35 + 1 <= 30 else 17)]
 assert jobs == expected and len(jobs) == 1366
-assert any('Bad sectors: $0000' in row for row in s.screen())
+assert any('No bad sectors' in row for row in s.screen())
+rows = s.screen()
+assert rows[0] == 'Disk Error Scan - 1571 two-sided' and rows[1] == 'Tr Result Tr Result Tr Result Tr Result', rows[:2]
+assert rows[2][:5] == ' 1 OK' and rows[2][10:15] == '19 OK' and rows[2][30:35] == '55 OK' and rows[17][30:35] == '70 OK', rows[17]
 print('PASS 1571 scan visits all 1366 sectors in two-sided geometry')
 
 # Read the directory via the real DOS channel protocol, stubbing IEC primitives.
@@ -754,7 +763,7 @@ assert any('1234  "FIRST" PRG' in r for r in s.screen()), s.screen()
 assert any('65535  "OPEN" *SEQ<' in r for r in s.screen()), s.screen()
 assert any('FILE20' in r for r in s.screen()) and not any('FILE21' in r for r in s.screen())
 assert any('N next page' in r for r in s.screen()) and s.screen()[22].startswith(' N next page')
-assert s.screen()[23].startswith('Drive 0(8)')
+assert s.screen()[23].startswith('Drive  08')
 s.m.m[lbl['testkey']] = ord('N')
 run_directory('dir_wait')
 assert any('FILE34' in r for r in s.screen()), s.screen()
@@ -1392,11 +1401,12 @@ if True:  # the remaining checks cover the overlay-based screens
                 m.m[lbl['job_res']] = 3 if requested_track == fail_track else job_result
                 m.c = int(failure == 'job')
                 m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_run']:
+            elif m.pc in (lbl['drv_run'], lbl['drv_run_exec']):
                 src = m.m[lbl['run_src']] | m.m[lbl['run_src'] + 1] << 8
                 length = m.m[lbl['run_len']] | m.m[lbl['run_len'] + 1] << 8
                 addr = m.m[lbl['run_addr']] | m.m[lbl['run_addr'] + 1] << 8
-                calls.append(('run', addr, m.m[lbl['run_wait']], m.m[lbl['run_nres']],
+                calls.append(('run' if m.pc == lbl['drv_run'] else 'exec', addr,
+                              m.m[lbl['run_wait']], m.m[lbl['run_nres']],
                               bytes(m.m[src:src + length])))
                 m.m[lbl['drv_buf'] + 17:lbl['drv_buf'] + 26] = bytes((7, 2, 4, 0, 1, 0, 8, 3, 8))
                 m.m[lbl['drv_buf'] + 27:lbl['drv_buf'] + 30] = bytes((8, 3, 8))
@@ -1468,7 +1478,7 @@ if True:  # the remaining checks cover the overlay-based screens
         ({'allocated': 1}, 'buffers in use'),
         ({'status': b'74, DRIVE NOT READY,00,00\0'}, 'Disk initialization failed'),
         ({'failure': 'initialize'}, 'Communication failed'),
-        ({'job_result': 3}, 'BAM read failed: job $03'),
+        ({'job_result': 3}, 'Read failed: job $03'),
         ({'data': bytes(256)}, 'Unsupported BAM format'),
     ):
         s.m.m[lbl['testkey']] = ord('M')
@@ -1530,7 +1540,7 @@ if True:  # the remaining checks cover the overlay-based screens
     s.m.m[lbl['testkey']] = ord('B')
     s.m.step()
     run_disk_tool({lbl['bam_wait']}, data=both, job_result=3)
-    assert any('BAM read failed: job $03' in r for r in s.screen()), s.screen()
+    assert any('Read failed: job $03' in r for r in s.screen()), s.screen()
     assert not any('36   2  .###################.' in r for r in s.screen())
     s.m.m[lbl['testkey']] = ord('8')
     s.m.step()
@@ -1795,7 +1805,7 @@ if True:  # the remaining checks cover the overlay-based screens
         calls = run_disk_tool({lbl['alignment_half_wait']})
         assert ('write', 6, bytes((track_number, 0))) in calls, calls
         assert ('write', 0x770, bytes((count, track_number, ord('I'), ord('D')))) in calls, calls
-        assert calls[-1] == ('run', 0x300, 40, 29,
+        assert calls[-1] == ('run', 0x400, 40, 29,
                              open(os.path.join(ROOT, 'build/align.bin'), 'rb').read()), calls[-1]
         assert any('Center 7/8  timeout $00' in r for r in s.screen()), s.screen()
         assert any('Out    2/3  timeout $01' in r for r in s.screen()), s.screen()
@@ -1831,8 +1841,9 @@ if True:  # the remaining checks cover the overlay-based screens
     assert [call[2] for call in jobs] == [b'\x12\x00'] + [
         bytes((track, 0)) for track in range(1, 36)
     ], jobs
-    runs = [call for call in calls if call[0] == 'run']
-    assert len(runs) == 34 and all(call[2:4] == (8, 29) for call in runs)
+    runs = [call for call in calls if call[0] in ('run', 'exec')]
+    assert len(runs) == 34 and all(call[2:4] == (6, 29) for call in runs)
+    assert [call[0] for call in runs] == ['run'] + ['exec'] * 33     # uploaded once
     assert any(' Done.' == r for r in s.screen()[20:21]), s.screen()
     expected_cells = {
         1: (fmt(1, 1, 100, 0), (5, 5, 5)),
@@ -1896,7 +1907,7 @@ if True:  # the remaining checks cover the overlay-based screens
     s.m.m[lbl['testkey']] = ord('W')
     s.run_until(lbl['fileperf_confirm'], limit=s.m.cycles + 5_000_000)
     assert any('File Performance Test' in r for r in s.screen()), s.screen()
-    assert any('Deletes files with that exact name' in r for r in s.screen()), s.screen()
+    assert any('same-named files go too' in r for r in s.screen()), s.screen()
     s.m.m[lbl['testkey']] = ord('F')
     s.m.step()
     s.run_until(lbl['fileperf_format_confirm'], limit=s.m.cycles + 5_000_000)

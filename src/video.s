@@ -219,7 +219,15 @@ vid_pstr:
 :       ldy #0
         lda (p1),y
         beq @end
-        jsr vid_putc
+        bmi @col
+        cmp #10
+        bne @put
+        jsr vid_nl
+        jmp @l
+@col:   and #$0F
+        sta vid_color
+        jmp @l
+@put:   jsr vid_putc
         jmp @l
 @end:   lda p1+1
         pha

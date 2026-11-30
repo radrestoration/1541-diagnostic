@@ -19,10 +19,10 @@ def header(track=18, sector=0, id2=0x49, id1=0x44, block=8):
     return (bits << 4).to_bytes(8, 'big')
 
 
-def run(port, irq, mode, period=32, offset=0):
+def run(port, irq, mode, period=32, offset=0, skip=0):
     m = Machine()
-    m.m[0x300:0x300 + len(payload)] = payload
-    m.m[0x770:0x774] = bytes((19, 18, 0x49, 0x44))
+    m.m[0x400:0x400 + len(payload)] = payload
+    m.m[0x770:0x774] = bytes((19 | skip, 18, 0x49, 0x44))
     m.m[0x1c00] = port
     m.m[0x1c0c] = 0xa2
     m.i = irq
@@ -82,13 +82,17 @@ def run(port, irq, mode, period=32, offset=0):
     m.read_hook = read
     m.write_hook = write
     m.step_hook = signal
-    m.call(0x300, max_cycles=5_000_000)
+    m.call(0x400, max_cycles=5_000_000)
     assert m.i == irq and m.m[0x77f] == 0xa5
     assert m.m[0x1c0c] == 0xa2
     assert pcr_writes == [0xae, 0xa2], pcr_writes
     assert m.m[0x1c00] == writes[0] & ~4 | (port & 4)
     base = writes[0]
     center = base & 3
+    if skip:
+        assert writes == [base, base, (base & 0xfc) | ((center + 1) & 3), base, port | 0x80], writes
+        assert m.m[0x791] == 0 and m.m[0x794] == 0       # outward sample left out
+        return m.m[0x790:0x799], m.m[0x79a:0x79d]
     assert writes == [base, (base & 0xfc) | ((center + 3) & 3), base,
                       (base & 0xfc) | ((center + 1) & 3), base, port | 0x80], writes
     result = m.m[0x790:0x79d]
@@ -119,6 +123,8 @@ for mode, expected, candidates in (
     ('out-no-sync', bytes((16, 0, 16, 0, 1, 0, 16, 1, 16)), bytes((16, 0, 16))),
 ):
     assert run(0x54, 0, mode) == (expected, candidates)
+skipped, _ = run(0x54, 0, 'valid', skip=0x80)
+assert skipped[0] == 16 and skipped[2] == 16 and skipped[1] == 0, skipped   # outward sample left out
 observed, candidates = run(0x54, 0, 'alternating')
 assert all(0 < n < 16 for n in candidates), candidates
 assert observed[:3] == candidates, (observed, candidates)
@@ -126,13 +132,13 @@ assert observed[:3] == candidates, (observed, candidates)
 
 def worst_case_capture_time():
     m = Machine()
-    m.m[0x300:0x300 + len(payload)] = payload
+    m.m[0x400:0x400 + len(payload)] = payload
     m.m[0x770:0x774] = bytes((19, 18, 0x49, 0x44))
     m.m[0x1c00] = 0x54
-    bit_sites = [0x303 + i for i in range(len(payload))
+    bit_sites = [0x403 + i for i in range(len(payload))
                  if payload[i:i + 3] == bytes((0x2c, 0x00, 0x1c))]
     assert len(bit_sites) == 3
-    port_reads = [0x303 + i for i in range(len(payload))
+    port_reads = [0x403 + i for i in range(len(payload))
                   if payload[i:i + 3] == bytes((0xad, 0x01, 0x1c))]
     assert len(port_reads) == 9
     polls = {site: 0 for site in bit_sites}
@@ -169,7 +175,7 @@ def worst_case_capture_time():
                 machine.v = 1
 
     m.step_hook = signal
-    m.call(0x300, max_cycles=9_000_000)
+    m.call(0x400, max_cycles=9_000_000)
     assert m.m[0x77f] == 0xa5
     assert m.m[0x790:0x799] == bytes((16, 16, 16, 0, 0, 0, 16, 16, 16))
     assert m.cycles < 9_000_000, m.cycles

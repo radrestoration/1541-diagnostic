@@ -58,7 +58,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
         if m.pc == labels['fileperf_format_confirm'] and not format_selected:
             m.m[labels['testkey']] = ord(format_confirm)
             format_selected = True
-        if format_first and format_confirm == 'N' and format_selected and m.pc == labels['fileperf_confirm']:
+        if format_first and format_confirm == 'N' and format_selected and m.pc in (labels['fileperf_confirm'], 0x2000):
             return m, calls, outgoing, incoming, screen(m)
         if m.pc == labels['drv_open15']:
             calls.append(('open15',))

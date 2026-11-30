@@ -29,7 +29,7 @@ just begun, so treat results as observations rather than verdicts.
 
 ### Known issues
 
-- Menus and key handling are not yet consistent between pages.
+- Menu wording and key handling are still being made consistent between pages.
 - A "Drive DOS" baseline check reported FAIL on a good real drive (cause unknown).
 - Startup probe hang reported on a C128 (not reproduced in x128).
 - Persistent motor-on in the head exerciser is not reliable.

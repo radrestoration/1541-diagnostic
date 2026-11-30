@@ -2,8 +2,9 @@
 ; Writes a 1,024-byte file over IEC, reads it back and verifies it, scratches
 ; it, then times DOS reads on the outer tracks. Never replaces an existing file.
 .macpack longbranch
+.include "../inc/print.inc"
 .import draw_screen, sel_present, select_drive_key, cache_status, comm_fail, ui_tick
-.import print_missing_drive, print_buffers_busy, print_stat, tod_reset
+.import print_missing_drive, select_return_wait, print_buffers_busy, print_stat, tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl
 .import key_wait, key_get
 .import sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, drv_status, drv_command, drv_open15, drv_wait_status
@@ -14,10 +15,6 @@
 .export file_performance, fileperf_confirm, fileperf_format_confirm, fileperf_wait, fp_outer
 .exportzp fp_failed, fp_owned, fp_channel, fp_page, fp_index
 
-.macro PRINT s
-        jsr vid_pstr
-        .asciiz s
-.endmacro
 
 .segment "ZEROPAGE"
 fp_index: .res 1
@@ -34,43 +31,20 @@ file_performance:
         lda #0
         sta fp_format
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "File Performance Test"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Writes, reads and deletes 1024 bytes."
-        jsr vid_nl
-        PRINT " Uses file DIAG-PERF; no overwrite."
-        jsr vid_nl
-        PRINT " Deletes files with that exact name."
-        jsr vid_nl
-        PRINT " Also times track 1 and 35 DOS reads."
-        jsr vid_nl
-        PRINT " Do not remove disk while running."
-        jsr vid_nl
-        PRINT " Y starts; F formats first; N exits."
-        jsr vid_nl
-        jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-:
+        PRINTLNC 1, "File Performance Test"
+        PRINTLNC 15, " Writes, reads and deletes DIAG-PERF"
+        PRINTLN " (1024 bytes; same-named files go too)"
+        PRINTLN " Also times DOS reads on tracks 1, 35."
+        PRINTLN " Do not remove the disk while it runs."
+        PRINTLN " Y starts; F formats; other key exits"
 fileperf_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs file_performance
-        cmp #'N'
-        jeq fp_exit
-        cmp #$03
-        jeq fp_exit
         cmp #'F'
         jeq fp_format_prompt
         cmp #'Y'
-        bne fileperf_confirm
+        jne fp_exit
 fileperf_confirm_start:
         jsr sel_present
         jeq file_performance
@@ -101,8 +75,7 @@ fileperf_confirm_start:
         sta drv_len+1
         jsr drv_command
         jcs fp_format_error
-        PRINT " Formatting disk; please wait."
-        jsr vid_nl
+        PRINTLN " Formatting disk; please wait."
         lda #120
         jsr drv_wait_status
         jcs fp_format_error
@@ -222,8 +195,7 @@ fileperf_confirm_start:
         jcs fp_read_status
         PRINT " Read elapsed mm:ss.t:  "
         jsr fp_time
-        PRINT " Data verified."
-        jsr vid_nl
+        PRINTLN " Data verified."
         jmp fp_cleanup
 
 fp_write_status:
@@ -231,10 +203,7 @@ fp_read_status:
         jsr fp_report_status
         jmp fp_fail_cleanup
 fp_mismatch:
-        lda #2
-        sta vid_color
-        PRINT " Data mismatch or incorrect file length."
-        jsr vid_nl
+        PRINTLNC 2, " Data mismatch or incorrect file length."
         jmp fp_fail_cleanup
 fp_fail:
         jsr iec_abort
@@ -252,26 +221,19 @@ fp_close_unowned:
 fp_unknown:
         jsr comm_fail
         jsr fp_close
-        lda #2
-        sta vid_color
-        PRINT " File creation uncertain; inspect disk."
-        jsr vid_nl
+        PRINTLNC 2, " File creation uncertain; inspect disk."
         jmp fileperf_wait
 fp_uncertain:
         jsr iec_abort
         jsr comm_fail
-        lda #2
-        sta vid_color
-        PRINT " Cleanup uncertain; inspect DIAG-PERF."
-        jsr vid_nl
+        PRINTLNC 2, " Cleanup uncertain; inspect DIAG-PERF."
         jmp fileperf_wait
 fp_comm:
         jsr comm_fail
         jmp fileperf_wait
 fp_format_error:
         jsr comm_fail
-        PRINT " Format outcome unknown; inspect disk."
-        jsr vid_nl
+        PRINTLN " Format outcome unknown; inspect disk."
         jmp fileperf_wait
 
 fp_cleanup:
@@ -334,26 +296,17 @@ fp_cleanup:
         lda drv_stat+2,x
         cmp #','
         jne fp_scratch_error
-        lda #15
-        sta vid_color
-        PRINT " Test file deleted."
-        jsr vid_nl
+        PRINTLNC 15, " Test file deleted."
         lda fp_failed
         jne fileperf_wait
         jmp fp_outer
 fp_scratch_error:
         jsr fp_report_status
-        lda #2
-        sta vid_color
-        PRINT " Cleanup failed; inspect DIAG-PERF."
-        jsr vid_nl
+        PRINTLNC 2, " Cleanup failed; inspect DIAG-PERF."
         jmp fileperf_wait
 
 fp_outer:
-        lda #15
-        sta vid_color
-        PRINT " Outer reads; Q/STOP cancels."
-        jsr vid_nl
+        PRINTLNC 15, " Outer reads; any key stops"
         ; The guard passed before this test and both test channels are closed.
         ; DOS leaves buffer 3 flagged in $024F after a file write, so the
         ; guard would now report a false positive.
@@ -387,9 +340,7 @@ fp_outer:
         lda sector_state
         cmp #3
         beq @init_comm
-        lda #2
-        sta vid_color
-        PRINT " Read failed T"
+        PRINTC 2, " Read failed T"
         lda track
         jsr vid_dec8
         PRINT " S"
@@ -410,10 +361,8 @@ fp_outer:
 :       jsr key_get
 @key:   jsr select_drive_key
         jcs file_performance
-        cmp #'Q'
-        beq @cancel
-        cmp #$03
-        beq @cancel
+        cmp #0
+        bne @cancel
         jsr sector_count
         cmp sector
         bne @job
@@ -429,44 +378,24 @@ fp_outer:
         sta track
         jmp @track
 @cancel:
-        PRINT " Outer reads cancelled."
-        jsr vid_nl
+        PRINTLN " Outer reads cancelled."
 fileperf_wait:
-        lda #15
-        sta vid_color
-        PRINT " R restart; Q exits."
-@wait:  jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         jcs file_performance
-        cmp #'R'
-        jeq file_performance
-        cmp #'Q'
-        jeq fp_exit
-        cmp #$03
-        bne @wait
 fp_exit:
         rts
 
 fp_format_prompt:
         jsr draw_screen
-        lda #2
-        sta vid_color
-        PRINT " Format Before Performance Test"
-        jsr vid_nl
-        PRINT " All data on this disk will be lost."
-        jsr vid_nl
-        PRINT " Y formats and tests; N/STOP cancels."
-        jsr vid_nl
+        PRINTLNC 2, " Format Before Performance Test"
+        PRINTLN " All data on this disk will be lost."
+        PRINTLN " Y formats and tests; other key exits"
 fileperf_format_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs file_performance
-        cmp #'N'
-        jeq file_performance
-        cmp #$03
-        jeq fp_exit
         cmp #'Y'
-        bne fileperf_format_confirm
+        jne fp_exit
         lda #1
         sta fp_format
         jmp fileperf_confirm_start
@@ -565,9 +494,7 @@ fp_status_ok:
 @bad:  sec
         rts
 fp_report_status:
-        lda #2
-        sta vid_color
-        PRINT " DOS status: "
+        PRINTC 2, " DOS status: "
         jsr print_stat
         jsr vid_nl
         rts

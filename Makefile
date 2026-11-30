@@ -35,9 +35,9 @@ build/rpm_header.bin: drive/rpm_header.s drive/rpm_header.inc drive/rpm_header_i
 build/rpm_capture.bin: drive/rpm_capture.s drive/rpm_capture_impl.inc drive/rpm_header.inc drive/rpm_header_impl.inc inc/drive.inc drive/drv.cfg
 	$(CA65) -I drive -o build/rpm_capture.o drive/rpm_capture.s
 	$(LD65) -C drive/drv.cfg -o $@ build/rpm_capture.o
-build/align.bin: drive/align.s drive/rpm_capture_impl.inc drive/rpm_header.inc drive/rpm_header_impl.inc inc/drive.inc drive/drv.cfg
+build/align.bin: drive/align.s drive/rpm_capture_impl.inc drive/rpm_header.inc drive/rpm_header_impl.inc inc/drive.inc drive/drv0400.cfg
 	$(CA65) -I drive -o build/align.o drive/align.s
-	$(LD65) -C drive/drv.cfg -o $@ build/align.o
+	$(LD65) -C drive/drv0400.cfg -o $@ build/align.o
 
 # Payloads that share the capture/decoder includes.
 build/speed.bin: drive/speed.s drive/rpm_capture_impl.inc drive/rpm_header.inc drive/rpm_header_impl.inc inc/drive.inc drive/drv.cfg

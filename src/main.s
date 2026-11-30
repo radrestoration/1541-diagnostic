@@ -13,6 +13,7 @@
 .include "../inc/hw.inc"
 .include "../inc/drive.inc"
 
+.include "../inc/print.inc"
 .import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_goto, vid_dec8, vid_clrline
 .importzp vid_row, vid_col, vid_color, vid_top, vid_rev
 .import iec_init, iec_abort, iec_lines, iec_delay_ms
@@ -34,14 +35,6 @@
 .import pl_ciatest, pl_ciatest_end
 .importzp sector_state
 
-.macro PRINT s
-        jsr vid_pstr
-        .asciiz s
-.endmacro
-.macro COLOR c
-        lda #c
-        sta vid_color
-.endmacro
 .macro SETPTR zp, lbl
         lda #<lbl
         sta zp
@@ -56,6 +49,9 @@ C_GREEN = 5
 C_YELL  = 7
 C_GREY  = 15
 C_DARK  = 11
+C_MID   = 12
+C_LGREEN = 13
+C_LIGHT = 15
 
 .segment "HEADER"
         .word start             ; cold start
@@ -89,7 +85,7 @@ ovl_pages: .res 1
 .export mode1571_loop, cia_wait, cia_selected, cia_active_prompt, cia_active_confirm, cia_active_wait
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
-.export cache_status, comm_fail, print_stat, tod_reset, print_missing_drive, print_select_return, print_buffers_busy
+.export cache_status, comm_fail, print_stat, tod_reset, print_missing_drive, print_select_return, select_return_wait, print_buffers_busy
 .export print_job_media_hint
 .export drive_ramtest, drive_viatest, res_ok, nmi, run_baseline, sensors, bl_summary, rom_test
 .export easy_stage_ramtests, easy_ram_ok, easy_load_overlay
@@ -103,6 +99,9 @@ crc_res:  .res 16
 command_buf: .res 32
 command_len: .res 1
 cia_model: .res 1
+scan_unit: .res 1                ; non-zero while a probe is running
+footer_pad: .res 1
+scanbits: .res 1                ; drives found so far in the current pass
 mech_action: .res 1
 mech_result: .res 1             ; 0 complete, 1 IEC, 2 unreadable, 3 busy, 4 job error
 baseline_skipped: .res 1
@@ -145,67 +144,48 @@ start:
         lda #8
         sta drv_dev
         ; wait for the bus to come up, then probe all four drives
-        jsr draw_screen
+        lda #1
+        sta scan_unit
+        jsr draw_menu           ; the menu is up while the drives are probed
         COLOR C_GREY
-        PRINT " Looking for drives ..."
-        jsr vid_nl
         ldx #1                  ; check that CIA1 timer B counts at all
         jsr iec_delay_ms
         lda timer_bad
         beq :+
-        COLOR C_RED
-        PRINT " CIA1 timer B does not count."
-        jsr vid_nl
-        PRINT " Drive timing unreliable."
-        jsr vid_nl
+        PRINTLNC C_RED, " CIA1 timer B does not count."
+        PRINTLN " Drive timing unreliable."
         COLOR C_GREY
 :
         lda #24                 ; ~6 s: a drive powered up with the C64
         sta tries               ; needs a moment to start its DOS
         jsr probe_all
         jsr select_first        ; start on the first drive that answered
-menu:
+        jsr draw_footer
+        jmp menu_wait
+draw_menu:
         jsr draw_screen
-        COLOR C_CYAN
-        PRINT "Rad Restoration 1541 Diagnostic v0.1"
+        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.1"
+        PRINTLNC C_WHITE, " B  Baseline (no disk needed)"
+        PRINTLN " R  Baseline (disk required)"
+        PRINTLN " H  Head exerciser"
+        PRINTLN " S  Speed test"
+        PRINTLN " V  Sector viewer"
+        PRINTLN " E  Scan disk for errors"
+        PRINTLN " T  Timed disk read"
+        PRINTLN " D  Directory"
+        PRINTLN " A  Alignment check"
+        PRINTLN " W  File performance test"
+        PRINTLN " M  Show disk BAM"
+        PRINTLN " Q/F  Quick/Slow format"
+        PRINTLN " L  Validate disk (destructive)"
+        PRINTLN " C  Send DOS command"
         jsr vid_nl
-        jsr vid_nl
-        COLOR C_WHITE
-        PRINT " B  Baseline (no disk needed)"
-        jsr vid_nl
-        PRINT " R  Baseline (disk required)"
-        jsr vid_nl
-        PRINT " H  Head exerciser"
-        jsr vid_nl
-        PRINT " S  Speed test"
-        jsr vid_nl
-        PRINT " V  Sector viewer"
-        jsr vid_nl
-        PRINT " E  Scan disk for errors"
-        jsr vid_nl
-        PRINT " T  Timed disk read"
-        jsr vid_nl
-        PRINT " D  Directory"
-        jsr vid_nl
-        PRINT " A  Alignment check"
-        jsr vid_nl
-        PRINT " W  File performance test"
-        jsr vid_nl
-        PRINT " M  Show disk BAM"
-        jsr vid_nl
-        PRINT " Q/F  Quick/Slow format"
-        jsr vid_nl
-        PRINT " L  Validate disk (destructive)"
-        jsr vid_nl
-        PRINT " C  Send DOS command"
-        jsr vid_nl
-        jsr vid_nl
-        PRINT " G  Scan 1571 two-sided disk"
-        jsr vid_nl
-        PRINT " 7  1571 mode and side"
-        jsr vid_nl
-        PRINT " 6  1570/1571 CIA timers"
-        jsr vid_nl
+        PRINTLN " G  Scan 1571 two-sided disk"
+        PRINTLN " 7  1571 mode and side"
+        PRINTLN " 6  1570/1571 CIA timers"
+        rts
+menu:
+        jsr draw_menu
 menu_wait:
 @key:   lda testkey
         beq :+
@@ -238,10 +218,12 @@ menu_wait:
         jmp menu
 :       cmp #'E'
         bne :+
+        jsr easy_load_overlay
         jsr disk_scan
         jmp menu
 :       cmp #'G'
         bne :+
+        jsr easy_load_overlay
         jsr disk_scan_1571
         jmp menu
 :       cmp #'T'
@@ -303,7 +285,9 @@ menu_wait:
         lda #12
         sta tries
         jsr probe_all
-        jmp menu
+        jsr select_first
+        jsr draw_footer
+        jmp menu_wait
 :       jsr select_drive_key
         bcc :+
         jmp menu
@@ -333,60 +317,31 @@ nmi:    rti
 ; Explicit operator choice: do not infer a 1571 from an unknown ROM.
 mode1571:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "1571 Mode and Head Side"
-        jsr vid_nl
+        PRINTLNC C_WHITE, "1571 Mode and Head Side"
         jsr sel_present
         bne @present
-        COLOR C_RED
-        jsr print_missing_drive
-        jsr vid_nl
-        PRINT " Q exits."
-@missing:
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcc :+
         jmp mode1571
 :
-        cmp #'Q'
-        beq :+
-        cmp #$03
-        bne @missing
-:
         rts
 @present:
-        COLOR C_YELL
-        PRINT " 1571 ONLY. Close all drive files."
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT " A  1571 mode (two-sided)"
-        jsr vid_nl
-        PRINT " B  1541-compatible mode"
-        jsr vid_nl
-        PRINT " C  Select side 0 (1541 mode)"
-        jsr vid_nl
-        PRINT " D  Select side 1 (1541 mode)"
-        jsr vid_nl
-        PRINT " Q or STOP exits"
-        jsr vid_nl
+        PRINTLNC C_YELL, " 1571 ONLY. Close all drive files."
+        PRINTLNC C_GREY, " A  1571 mode (two-sided)"
+        PRINTLN " B  1541-compatible mode"
+        PRINTLN " C  Select side 0 (1541 mode)"
+        PRINTLN " D  Select side 1 (1541 mode)"
+        PRINTLN " Other key exits"
 mode1571_loop:
         jsr key_wait
         jsr select_drive_key
         bcc :+
         jmp mode1571
 :
-        cmp #'Q'
-        bne :+
-        rts
-:
-        cmp #$03
-        bne :+
-        rts
-:
         cmp #'A'
-        bcc mode1571_loop
+        bcc @exit
         cmp #'E'
-        bcs mode1571_loop
+        bcs @exit
         sec
         sbc #'A'
         asl
@@ -421,13 +376,13 @@ mode1571_loop:
         jsr drv_wait_status
         bcs @comm
         jsr cache_status
-        COLOR C_WHITE
-        PRINT " DOS status: "
+        PRINTC C_WHITE, " DOS status: "
         jsr print_stat
         jsr vid_nl
         jmp mode1571_loop
 @comm: jsr comm_fail
         jmp mode1571_loop
+@exit:  rts
 mode_commands:
         .word mode_1571, mode_1541, mode_side0, mode_side1
 mode_1571: .byte "U0>M1"
@@ -440,19 +395,12 @@ mode_side1: .byte "U0>H1"
 ; has a different, reduced interface in place of a full 6526.
 cia_diagnostic:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "1570/1571 CIA Timer Observation"
-        jsr vid_nl
+        PRINTLNC C_WHITE, "1570/1571 CIA Timer Observation"
         jsr sel_present
         bne :+
-        COLOR C_RED
-        jsr print_missing_drive
-        jsr vid_nl
         jmp cia_wait
 :
-        COLOR C_GREY
-        PRINT " Identifying drive ROM..."
-        jsr vid_nl
+        PRINTLNC C_GREY, " Identifying drive ROM"
         jsr sector_check_buffers
         bcc @buffers_free
         lda sector_state
@@ -521,8 +469,7 @@ cia_diagnostic:
         bcc :+
         jmp cia_comm
 :
-        COLOR C_WHITE
-        PRINT " Timer A: $"
+        PRINTC C_WHITE, " Timer A: $"
         lda drv_buf+4
         jsr vid_hex
         lda drv_buf+3
@@ -592,15 +539,10 @@ cia_diagnostic:
         PRINT "CPU"
 @clock_end:
         jsr vid_nl
-        COLOR C_GREY
-        PRINT " B: A = A underflow, +CNT = CNT high."
-        jsr vid_nl
-        PRINT " Bit 0: timer enabled. Values sampled"
-        jsr vid_nl
-        PRINT " ~31k CPU cycles apart; read-only."
-        jsr vid_nl
-        PRINT " Stopped or unchanged is inconclusive."
-        jsr vid_nl
+        PRINTLNC C_GREY, " B: A = A underflow, +CNT = CNT high."
+        PRINTLN " Bit 0: timer enabled. Values sampled"
+        PRINTLN " ~31k CPU cycles apart; read-only."
+        PRINTLN " Stopped or unchanged is inconclusive."
         jmp cia_active_prompt
 
 ; A changed counter is an observation, not a complete CIA timer test.
@@ -631,16 +573,11 @@ cia_timer_summary:
         PRINT "control changed"
         rts
 cia_unsupported:
-        COLOR C_YELL
-        PRINT " Unknown or unsupported ROM."
-        jsr vid_nl
-        PRINT " Full 6526 check skipped (incl. 1571CR)."
-        jsr vid_nl
+        PRINTLNC C_YELL, " Unknown or unsupported ROM."
+        PRINTLN " Full 6526 check skipped (incl. 1571CR)."
         jmp cia_wait
 cia_active_prompt:
-        COLOR C_GREY
-        PRINT " T active timer test; other key exits."
-        jsr vid_nl
+        PRINTLNC C_GREY, " T active timer test; other key exits"
         jsr key_wait
         jsr select_drive_key
         bcc :+
@@ -651,31 +588,20 @@ cia_active_prompt:
         jmp cia_active_exit
 :
         jsr draw_screen
-        COLOR C_YELL
-        PRINT "Active CIA Timer Test"
-        jsr vid_nl
-        PRINT " Alters timers and interrupt masks."
-        jsr vid_nl
-        PRINT " Power-cycle drive after test."
-        jsr vid_nl
-        PRINT " Y starts; N/STOP cancels."
-        jsr vid_nl
+        PRINTLNC C_YELL, "Active CIA Timer Test"
+        PRINTLN " Alters timers and interrupt masks."
+        PRINTLN " Power-cycle drive after test."
+        PRINTLN " Y starts; other key exits"
 cia_active_confirm:
         jsr key_wait
         jsr select_drive_key
         bcc :+
         jmp cia_selected
 :
-        cmp #'N'
-        bne :+
-        jmp cia_active_exit
-:
-        cmp #$03
-        bne :+
-        jmp cia_active_exit
-:
         cmp #'Y'
-        bne cia_active_confirm
+        beq :+
+        jmp cia_active_exit
+:
         jsr easy_load_overlay
         jsr sector_check_buffers
         bcc @run
@@ -709,24 +635,17 @@ cia_active_confirm:
         lda drv_buf+1
         jsr vid_hex
         jsr vid_nl
-        PRINT " 1 A count, 2 A timeout,"
-        jsr vid_nl
-        PRINT " 4 B count, 8 B timeout."
-        jsr vid_nl
+        PRINTLN " 1 A count, 2 A timeout,"
+        PRINTLN " 4 B count, 8 B timeout."
         PRINT " Control failure bits: $"
         lda drv_buf+2
         jsr vid_hex
         jsr vid_nl
-        PRINT " 1/2 A/B IRQ status, 4/8 stop,"
-        jsr vid_nl
-        PRINT " 10/20 A/B flag clear (hex)."
-        jsr vid_nl
-        PRINT " 40 B cascade, 80 mask (hex)."
-        jsr vid_nl
+        PRINTLN " 1/2 A/B IRQ status, 4/8 stop,"
+        PRINTLN " 10/20 A/B flag clear (hex)."
+        PRINTLN " 40 B cascade, 80 mask (hex)."
 cia_active_reset:
-        COLOR C_YELL
-        PRINT " Power-cycle drive before further use."
-        jsr vid_nl
+        PRINTLNC C_YELL, " Power-cycle drive before further use."
 cia_active_wait:
         jsr key_wait
 cia_active_exit:
@@ -734,20 +653,13 @@ cia_active_exit:
 cia_comm:
         jsr comm_fail
 cia_wait:
-        COLOR C_GREY
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcs cia_selected
         rts
 cia_selected:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "1570/1571 CIA Timer Observation"
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT " R observes; other key exits."
-        jsr vid_nl
+        PRINTLNC C_WHITE, "1570/1571 CIA Timer Observation"
+        PRINTLNC C_GREY, " R observes; other key exits"
         jsr key_wait
         jsr select_drive_key
         bcs cia_selected
@@ -766,37 +678,19 @@ command_entry:
         jsr sel_present
         bne command_draw
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Send DOS Command"
-        jsr vid_nl
-        COLOR C_RED
-        jsr print_missing_drive
-        jsr vid_nl
-        PRINT " STOP exits."
-@missing:
-        jsr key_wait
-        jsr select_drive_key
+        PRINTLNC C_WHITE, "Send DOS Command"
+        jsr select_return_wait
         bcc :+
         jmp command_entry
 :
-        cmp #$03
-        bne @missing
         rts
 command_draw:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Send DOS Command"
-        jsr vid_nl
-        COLOR C_YELL
-        PRINT " Commands can change or erase a disk."
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT " Type command; RETURN to confirm."
-        jsr vid_nl
-        PRINT " DEL edits; SHIFT for symbols; STOP."
-        jsr vid_nl
-        PRINT " F3 then 8/9/0/1 types that digit."
-        jsr vid_nl
+        PRINTLNC C_WHITE, "Send DOS Command"
+        PRINTLNC C_YELL, " Commands can change or erase a disk."
+        PRINTLNC C_GREY, " Type command; RETURN sends; STOP exits"
+        PRINTLN " DEL edits; SHIFT for symbols."
+        PRINTLN " F3 then 8/9/0/1 types that digit."
         PRINT " >"
         ldx #0
 @show: cpx command_len
@@ -860,9 +754,7 @@ command_loop:
         lda command_len
         beq command_loop
         jsr vid_nl
-        COLOR C_YELL
-        PRINT " Send this command? Y = yes, N = no"
-        jsr vid_nl
+        PRINTLNC C_YELL, " Y sends; N edits; other key exits"
 command_confirm:
         jsr key_wait
         jsr select_drive_key
@@ -873,12 +765,10 @@ command_confirm:
         bne :+
         jmp command_draw
 :
-        cmp #$03
-        bne :+
+        cmp #'Y'
+        beq :+
         jmp command_exit
 :
-        cmp #'Y'
-        bne command_confirm
         jsr drv_open15
         bcs @comm
         SETPTR drv_src, command_buf
@@ -888,23 +778,16 @@ command_confirm:
         sta drv_len+1
         jsr drv_command
         bcs @comm
-        COLOR C_GREY
-        PRINT " Waiting for drive status..."
-        jsr vid_nl
         lda #120
         jsr drv_wait_status
         bcs @comm
         jsr cache_status
-        COLOR C_WHITE
-        PRINT " DOS status: "
+        PRINTC C_WHITE, " DOS status: "
         jsr print_stat
         jsr vid_nl
         jmp @wait
 @comm: jsr comm_fail
-@wait: COLOR C_GREY
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+@wait:  jsr select_return_wait
         bcc command_exit
         jmp command_console
 command_exit:
@@ -939,37 +822,48 @@ draw_footer:
         sta vid_rev
         ldx #23
         jsr vid_goto
-        jsr vid_clrline
-        COLOR C_GREY
-        PRINT "Drive "
+        PRINTC C_GREY, "Drive "
         lda #0
         sta hi
 @d:     ldx hi
-        lda #C_DARK
-        sta vid_color
         lda found
         and bits,x
-        beq @dark
-        lda #C_WHITE
-        sta vid_color
-@dark:  lda drv_dev
-        sec
-        sbc #8
-        cmp hi
-        bne @nosel
+        beq @absent
+        lda #C_GREEN            ; green background: the drive answered
+        bne @pad
+@absent:
+        lda #C_DARK             ; dark background: it did not
+@pad:   sta footer_pad
         lda #$80
         sta vid_rev
-@nosel:
+        lda footer_pad
+        sta vid_color
+        lda #' '
+        jsr vid_putc
         ldx hi
         lda drive_tens,x
         jsr vid_putc
-        lda #'('
-        jsr vid_putc
+        lda drv_dev             ; the selection key is brighter, yellow when selected
+        sec
+        sbc #8
+        cmp hi
+        beq @selected
+        ldx hi
+        lda found
+        and bits,x
+        beq @dim
+        lda #C_LGREEN
+        bne @key
+@dim:   lda #C_MID
+        bne @key
+@selected:
+        lda #C_YELL
+@key:   sta vid_color
         ldx hi
         lda selkeys,x
         jsr vid_putc
-        lda #')'
-        jsr vid_putc
+        lda footer_pad
+        sta vid_color
         lda #' '
         jsr vid_putc
         lda #0
@@ -980,21 +874,31 @@ draw_footer:
         lda hi
         cmp #4
         bne @d
-        COLOR C_GREY
-        PRINT "(P)robe"
+        lda #$80                ; Probe always has its background
+        sta vid_rev
+        PRINTC C_MID, " "
+        PRINTC C_WHITE, "P"
+        PRINTC C_MID, "robe "
+        lda #0
+        sta vid_rev
+        jsr vid_clrline
         lda #0
         ldx #24
         jsr vid_goto
-        jsr vid_clrline
+        lda scan_unit
+        beq @scanned
+        PRINTC C_GREY, "Scanning units 8-11"
+        jmp @st
+@scanned:
         jsr sel_present
         bne :+
-        COLOR C_RED
-        PRINT "No drive at selected unit."
+        PRINTC C_RED, "No drive at selected unit."
         jmp @st
 :
         COLOR C_GREY
         jsr print_cached
-@st:    pla
+@st:    jsr vid_clrline
+        pla
         sta vid_rev
         pla
         sta vid_color
@@ -1070,7 +974,7 @@ scan:
         sta prevfound
         sta stable
 @again: lda #0
-        sta found
+        sta scanbits
         sta idx
         lda #8
         sta tp
@@ -1078,14 +982,20 @@ scan:
         jsr drv_probe
         bcs @next
         ldx idx
-        lda found
+        lda scanbits
         ora bits,x
+        sta scanbits
+        lda scanbits            ; show a drive as soon as it answers
+        ora found
         sta found
+        jsr draw_footer
 @next:  inc idx
         inc tp
         lda tp
         cmp #12
         bne @d
+        lda scanbits
+        sta found
         ; Drives start up at different times: keep looking until the set of
         ; answering drives has not changed for 3 passes, or we run out of tries.
         lda found
@@ -1103,7 +1013,6 @@ scan:
 @wait:  sta prevfound
         dec tries
         beq @done
-        jsr ui_tick
         ldx #250
         jsr iec_delay_ms
         jmp @again
@@ -1111,6 +1020,9 @@ scan:
 
 ; Probe the four drives and read each answering drive's DOS status line.
 probe_all:
+        lda #1
+        sta scan_unit
+        jsr draw_footer
         jsr scan
         ; clear the cache of drives that did not answer; read the others
         lda drv_dev
@@ -1148,7 +1060,9 @@ probe_all:
         bne @n
         pla
         sta drv_dev
-        rts
+        lda #0
+        sta scan_unit
+        jmp draw_footer
 
 ; if the selected drive is absent but another answered, select the first one
 select_first:
@@ -1211,33 +1125,27 @@ res_pos:
         jmp vid_clrline
 res_ok:
         jsr res_pos
-        COLOR C_GREEN
-        PRINT "OK"
+        PRINTC C_GREEN, "OK"
         jmp vid_nl
 res_fail:
         inc nfail
 res_fail_text:
         jsr res_pos
-        COLOR C_RED
-        PRINT "Fail"
+        PRINTC C_RED, "Fail"
         jmp vid_nl
 res_skip:
         jsr res_pos
-        COLOR C_YELL
-        PRINT "Skipped"
+        PRINTC C_YELL, "Skipped"
         jmp vid_nl
 ; The command ran, but only an observer can tell whether the drive did it.
 res_done:
         jsr res_pos
-        COLOR C_WHITE
-        PRINT "Done"
+        PRINTC C_WHITE, "Done"
         jmp vid_nl
 
 run_baseline:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Baseline (No Disk)"
-        jsr vid_nl
+        PRINTLNC C_WHITE, "Baseline (No Disk)"
         lda #0
         sta nfail
         sta baseline_skipped
@@ -1246,23 +1154,16 @@ run_baseline:
         jsr tod_reset
         jsr sel_present
         bne @go
-        COLOR C_RED
-        PRINT " This drive did not answer. Press P"
-        jsr vid_nl
-        PRINT " to probe again, or select another."
-        jsr vid_nl
         jmp bl_wait
 @go:
         ; 1. C64 side
         lda #0
         sta easy_ram_ok
-        COLOR C_GREY
-        PRINT " C64 RAM"
+        PRINTC C_GREY, " C64 RAM"
         jsr c64_ramtest
         bcc @ramok
         jsr res_fail
-        COLOR C_RED
-        PRINT "  $"
+        PRINTC C_RED, "  $"
         lda ram_adr+1
         jsr vid_hex
         lda ram_adr
@@ -1279,21 +1180,17 @@ run_baseline:
         lda #1
         sta easy_ram_ok
         jsr res_ok
-@bus:   COLOR C_GREY
-        PRINT " IEC bus"
+@bus:   PRINTC C_GREY, " IEC bus"
         jsr iec_lines
         and #(IEC_CLK_IN | IEC_DAT_IN)
         cmp #(IEC_CLK_IN | IEC_DAT_IN)
         beq @busok
         jsr res_fail
-        COLOR C_RED
-        PRINT "  A line is held low (cable/drive)."
-        jsr vid_nl
+        PRINTLNC C_RED, "  A line is held low (cable/drive)."
         jmp @dos
 @busok: jsr res_ok
         ; 2. drive answers; DOS status
-@dos:   COLOR C_GREY
-        PRINT " Drive DOS"
+@dos:   PRINTC C_GREY, " Drive DOS"
         jsr drv_open15
         bcs @commfail
         jsr drv_status
@@ -1327,8 +1224,7 @@ run_baseline:
 @dosok: jsr res_ok
         jmp @rom                ; the status is only shown on an error
 @showst:
-        COLOR C_WHITE
-        PRINT "  "
+        PRINTC C_WHITE, "  "
         jsr print_stat
         jsr vid_nl
         jmp @rom
@@ -1337,20 +1233,16 @@ run_baseline:
         jsr comm_fail
         jmp bl_summary
         ; 3. ROM
-@rom:   COLOR C_GREY
-        PRINT " ROM checksum"
+@rom:   PRINTC C_GREY, " ROM checksum"
         jsr rom_test
         ; 4. drive RAM
-        COLOR C_GREY
-        PRINT " Drive RAM"
+        PRINTC C_GREY, " Drive RAM"
         jsr drive_ramtest
         ; 5. VIAs
-        COLOR C_GREY
-        PRINT " Drive VIAs"
+        PRINTC C_GREY, " Drive VIAs"
         jsr drive_viatest
         ; 6. head
-        COLOR C_GREY
-        PRINT " Head bump"
+        PRINTC C_GREY, " Head bump"
         jsr head_bump
         jsr head_led
         bcc :+
@@ -1361,8 +1253,7 @@ bl_summary:
         jsr vid_nl
         lda baseline_dos_failed
         beq :+
-        COLOR C_RED
-        PRINT " Initial DOS status: "
+        PRINTC C_RED, " Initial DOS status: "
         lda baseline_dos
         bne @dos_code
         PRINT "empty"
@@ -1375,47 +1266,32 @@ bl_summary:
 @dos_reported:
         jsr vid_nl
 :
-        COLOR C_GREY
-        PRINT " Took "
+        PRINTC C_GREY, " Took "
         jsr print_elapsed
         jsr vid_nl
         lda nfail
         bne :+
         lda baseline_skipped
         beq @passed
-        COLOR C_YELL
-        PRINT " Checks OK; some skipped"
-        jsr vid_nl
+        PRINTLNC C_YELL, " Checks OK; some skipped"
         jmp bl_wait
 @passed:
-        COLOR C_GREEN
-        PRINT " Baseline passed"
-        jsr vid_nl
+        PRINTLNC C_GREEN, " Baseline passed"
         jmp bl_wait
-:       COLOR C_RED
-        PRINT " "
+:       PRINTC C_RED, " "
         lda nfail
         jsr vid_dec8
-        PRINT " Check(s) failed"
-        jsr vid_nl
+        PRINTLN " Check(s) failed"
 bl_wait:
-        COLOR C_GREY
         jsr vid_nl
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcs bl_selected
         rts
 bl_selected:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Baseline"
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT " B no disk needed  R disk required"
-        jsr vid_nl
-        PRINT " Any other key exits."
-        jsr vid_nl
+        PRINTLNC C_WHITE, "Baseline"
+        PRINTLNC C_GREY, " B no disk needed  R disk required"
+        PRINTLN " Any other key exits"
         jsr key_wait
         jsr select_drive_key
         bcs bl_selected
@@ -1434,9 +1310,7 @@ bl_selected:
 ; head seeks and half-steps. Any failure counts, since the disk is expected.
 run_baseline_disk:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Baseline (Disk Required)"
-        jsr vid_nl
+        PRINTLNC C_WHITE, "Baseline (Disk Required)"
         lda #0
         sta nfail
         sta baseline_skipped
@@ -1444,21 +1318,16 @@ run_baseline_disk:
         jsr tod_reset
         jsr sel_present
         bne :+
-        COLOR C_RED
-        jsr print_missing_drive
-        jsr vid_nl
         jmp bl_wait
 :
-        COLOR C_GREY
-        PRINT " Disk initialize"
+        PRINTC C_GREY, " Disk initialize"
         jsr sector_init
         bcc :+
         jsr res_fail
         jsr baseline_sector_error
         jmp bl_summary
 :       jsr res_ok
-        COLOR C_GREY
-        PRINT " Read track 18 sector 0"
+        PRINTC C_GREY, " Read track 18 sector 0"
         lda #18
         sta track
         lda #0
@@ -1472,9 +1341,7 @@ run_baseline_disk:
         cmp #$41
         beq :+
         jsr res_fail
-        COLOR C_RED
-        PRINT " Not a 1541 format disk."
-        jsr vid_nl
+        PRINTLNC C_RED, " Not a 1541 format disk."
         jmp @seeks
 :       jsr res_ok
 @seeks:
@@ -1505,8 +1372,6 @@ baseline_sector_error:
         bne :+
         PRINT " Disk initialization failed: "
         jsr print_stat
-        jsr vid_nl
-        PRINT " Check disk and drive; retry."
         jmp vid_nl
 :       cmp #5
         bne :+
@@ -1528,20 +1393,20 @@ baseline_half:
 .segment "CODE"
 
 comm_fail:
-        COLOR C_RED
-        PRINT "  Communication failed (err "
+        PRINTC C_RED, "  Communication failed (err "
         lda iec_err
         jsr vid_hex
-        PRINT ")"
-        jsr vid_nl
+        PRINTLN ")"
         rts
 
+; Prompt, wait for a key; C=1 if it selected another drive.
+select_return_wait:
+        jsr print_select_return
+        jsr key_wait
+        jmp select_drive_key
 print_select_return:
-        lda #15
-        sta vid_color
-        PRINT " Select drive or any other key"
-        jsr vid_nl
-        PRINT " to return to menu."
+        PRINTLNC 15, " Select drive or any other key"
+        PRINT " to return to menu"
         rts
 print_missing_drive:
         PRINT " No drive at selected unit."
@@ -1566,8 +1431,7 @@ print_job_media_hint:
         beq @hint
         cmp #15
         bne @done
-@hint:  PRINT " Check for a readable disk."
-        jsr vid_nl
+@hint:  PRINTLN " Check for a readable disk."
 @done:  rts
 
 print_stat:
@@ -1715,8 +1579,7 @@ ram_result:
         clc
         rts
 @f:     jsr res_fail
-        COLOR C_RED
-        PRINT "  $"
+        PRINTC C_RED, "  $"
         lda drv_buf+3
         jsr vid_hex
         lda drv_buf+2
@@ -1728,8 +1591,7 @@ ram_result:
         lda drv_buf+5
         jsr vid_hex
         jsr vid_nl
-        COLOR C_GREY
-        PRINT "  ("
+        PRINTC C_GREY, "  ("
         lda drv_buf+1
         jsr vid_dec8
         PRINT " bad, "
@@ -1739,8 +1601,7 @@ ram_result:
         PRINT "data"
         jmp :++
 :       PRINT "address"
-:       PRINT " test)"
-        jsr vid_nl
+:       PRINTLN " test)"
         sec
         rts
 
@@ -1773,19 +1634,15 @@ drive_viatest:
         bne @bad
         jmp res_ok
 @bad:   jsr res_fail
-        COLOR C_RED
-        PRINT "  VIA1 "
+        PRINTC C_RED, "  VIA1 "
         lda drv_buf+1
         jsr vid_hex
         PRINT "  VIA2 "
         lda drv_buf+2
         jsr vid_hex
         jsr vid_nl
-        COLOR C_GREY
-        PRINT "  (bits: 1 T1, 2 T2, 4 T2 rate, 8 SR,"
-        jsr vid_nl
-        PRINT "   $10 data bus stuck)"
-        jsr vid_nl
+        PRINTLNC C_GREY, "  (bits: 1 T1, 2 T2, 4 T2 rate, 8 SR,"
+        PRINTLN "   $10 data bus stuck)"
         rts
 
 ; ---------------------------------------------------------------------------
@@ -1793,30 +1650,18 @@ drive_viatest:
 ; jobs or short drive payloads; none leaves the head or port changed afterwards.
 run_head_exerciser:
         jsr draw_screen
-        COLOR C_WHITE
-        PRINT "Head Exerciser"
+        PRINTLNC C_WHITE, "Head Exerciser"
+        PRINTLNC C_GREY, " F1  Bump head"
+        PRINTLN " F2  Motor pulse"
+        PRINTLN " F3  Seek track 18 (needs disk)"
+        PRINTLN " F4  Seek track 35 (needs disk)"
+        PRINTLN " F5  Pulse LED"
+        PRINTLN " F6  Half-step inward and return"
+        PRINTLN " F7  Half-step outward and return"
+        PRINTLN " K   Reverse knock (mechanical stress)"
+        PRINTLN " M   Manual half-track stepping"
         jsr vid_nl
-        COLOR C_GREY
-        PRINT " F1  Bump head; observe drive LED"
-        jsr vid_nl
-        PRINT " F3  Seek track 18 (readable disk)"
-        jsr vid_nl
-        PRINT " F4  Seek track 35 (readable disk)"
-        jsr vid_nl
-        PRINT " F5  Pulse LED (observe it)"
-        jsr vid_nl
-        PRINT " F7  Half-step outward and return"
-        jsr vid_nl
-        PRINT " F6  Half-step inward and return"
-        jsr vid_nl
-        PRINT " F2  Motor pulse"
-        jsr vid_nl
-        PRINT " K  Reverse knock (mechanical stress)"
-        jsr vid_nl
-        PRINT " M  Manual half-track stepping"
-        jsr vid_nl
-        PRINT " F8  Exit"
-        jsr vid_nl
+        PRINTLN " Any other key exits"
 head_loop:
         jsr key_wait
         jsr select_drive_key
@@ -1824,21 +1669,16 @@ head_loop:
         jsr draw_footer
         jmp head_loop
 :
-        cmp #$8C
-        bne :+
-        rts
-:
         pha
         jsr sel_present
         bne :+
         pla
-        jmp head_loop
+        rts
 :
         pla
         cmp #$85
         bne :+
-        COLOR C_GREY
-        PRINT " Head bump "
+        PRINTC C_GREY, " Head bump "
         jsr head_bump
         jmp head_loop
 :       cmp #$86
@@ -1880,7 +1720,7 @@ head_loop:
         jsr easy_load_fileoverlay
         jsr head_manual
         jmp run_head_exerciser
-:       jmp head_loop
+:       rts
 
 head_mech:
         sta mech_action
@@ -1943,8 +1783,7 @@ head_mech:
         cmp #1
         beq @param
         jsr res_fail_text
-        COLOR C_RED
-        PRINT " Track 18 seek failed: job $"
+        PRINTC C_RED, " Track 18 seek failed: job $"
         lda job_res
         jsr vid_hex
         jsr vid_nl
@@ -2006,8 +1845,7 @@ head_mech:
         rts
 
 head_led:
-        COLOR C_GREY
-        PRINT " LED on/off, 2 s each"
+        PRINTC C_GREY, " LED on/off, 2 s each"
         jsr sector_check_buffers
         bcc @ready
         lda sector_state
@@ -2063,8 +1901,7 @@ head_seek:
         sta head_par
         lda #0
         sta head_par+1
-        COLOR C_GREY
-        PRINT " Seek track "
+        PRINTC C_GREY, " Seek track "
         lda head_par
         jsr vid_dec8
         SETPTR drv_src, head_par
@@ -2111,8 +1948,7 @@ head_job_result:
         cmp #1
         beq @ok
         jsr res_fail
-        COLOR C_RED
-        PRINT "  DOS job error $"
+        PRINTC C_RED, "  DOS job error $"
         lda job_res
         jsr vid_hex
         jsr vid_nl
@@ -2128,13 +1964,11 @@ sensors:
         lda #1
         jsr drv_read
         bcs @e
-        COLOR C_GREY
-        PRINT " Sensors, port B $"
+        PRINTC C_GREY, " Sensors, port B $"
         lda drv_buf
         jsr vid_hex
         jsr res_pos
-        COLOR C_WHITE
-        PRINT "WP "
+        PRINTC C_WHITE, "WP "
         lda drv_buf
         and #$10
         beq :+
@@ -2307,28 +2141,20 @@ rom_test:
         bne :+
         jmp @upper_ok
 :       jsr res_fail
-        COLOR C_RED
-        PRINT "  ROM does not match any known image"
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT "  Closest: "
+        PRINTLNC C_RED, "  ROM does not match any known image"
+        PRINTC C_GREY, "  Closest: "
         COLOR C_WHITE
         jsr print_rom_name
         jsr vid_nl
-        COLOR C_GREY
-        PRINT "  Blocks OK: "
+        PRINTC C_GREY, "  Blocks OK: "
         lda best_cnt
         jsr vid_dec8
         PRINT "/8   map "
         jsr print_map
         jsr vid_nl
-        COLOR C_GREY
-        PRINT "  (2K blocks from $C000; # = differs)"
-        jsr vid_nl
-        PRINT "  Few bad = damaged ROM; all bad ="
-        jsr vid_nl
-        PRINT "  other version / JiffyDOS / clone."
-        jsr vid_nl
+        PRINTLNC C_GREY, "  (2K blocks from $C000; # = differs)"
+        PRINTLN "  Few bad = damaged ROM; all bad ="
+        PRINTLN "  other version / JiffyDOS / clone."
         rts
 @upper_ok:
         jsr rom_flags
@@ -2346,8 +2172,7 @@ rom_test:
         rts
 @done16:
         jsr res_ok
-        COLOR C_GREY
-        PRINT "  "
+        PRINTC C_GREY, "  "
         jsr print_rom_name
         jsr vid_nl
         lda best_idx
@@ -2356,9 +2181,7 @@ rom_test:
         tax
         lda rom_table+3,x       ; supported flag
         bne @sup
-        COLOR C_YELL
-        PRINT "  (this drive type is not supported yet)"
-        jsr vid_nl
+        PRINTLNC C_YELL, "  (this drive type is not supported yet)"
 @sup:   rts
 
 ; lower half must match the same image the upper half identified.
@@ -2376,11 +2199,8 @@ match_rom_lower:
         clc
         rts
 @bad:   jsr res_fail
-        COLOR C_RED
-        PRINT "  Upper ROM half OK, lower half bad"
-        jsr vid_nl
-        COLOR C_GREY
-        PRINT "  Blocks OK: "
+        PRINTLNC C_RED, "  Upper ROM half OK, lower half bad"
+        PRINTC C_GREY, "  Blocks OK: "
         lda best_cnt
         jsr vid_dec8
         PRINT "/8   map "

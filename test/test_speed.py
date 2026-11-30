@@ -172,69 +172,68 @@ for value, text in ((0, '  0.0'), (5, '  0.5'), (99, '  9.9'), (100, ' 10.0'), (
         m.m[0x400 + 3 * 40 + i] = 0x20
 print('PASS tenths formatting')
 
-# --- Healthy drive: stops on a key press, then re-initializes DOS.
-m, calls = run([(steady(18), dict(first=1_400_000)), (steady(18), {}), (steady(18), {})],
-               stop_after=2)
+# --- Healthy drive: runs until a key is pressed, then re-initializes DOS.
+m, calls = run([(steady(4), {})] * 6, stop_after=6)
 rows = screen(m)
 assert rows[0] == 'Speed Test'
 assert rows[1] == ' Limits 295.0 to 305.0 RPM', rows[:3]
-assert any('Speed OK: all revolutions in limits' in r for r in rows), rows
-assert any('Turns    36' in r for r in rows) and any('Average  300.0' in r for r in rows), rows
+assert any('Speed OK' in r for r in rows), rows
+assert any('Average  299.9' in r for r in rows), rows
 assert any('Min      299.9' in r for r in rows) and any('Max      300.1' in r for r in rows), rows
-assert not any('First header' in r or 'Wobble' in r for r in rows), rows
-assert [c[0] for c in calls].count('run') == 1 and [c[0] for c in calls].count('exec') == 1
+assert any('Turns 24' in r for r in rows), rows
+assert not any('Spinning' in r or 'Wobble' in r or 'First header' in r for r in rows), rows
+assert any('R again; other key exits' in r for r in rows)
 assert calls[:3] == [('check',), ('init',), ('fetch', 18, 0)] and calls[-1] == ('init',)
 writes = [c for c in calls if c[0] == 'write']
-assert writes[0] == ('write', 0x7c0, bytes((1, 92, 56))), writes[0]
-assert writes[1] == ('write', 0x7c0, bytes((0, 92, 56))), writes[1]
+assert writes == [('write', 0x7c0, bytes((0, 0, 8)))], writes      # no spindle stop, short bursts
 runs = [c for c in calls if c[0] in ('run', 'exec')]
-assert runs == [('run', 40, 31), ('exec', 16, 31)], runs
-assert m.m[lbl['ev_count']] == 36 and m.m[lbl['burst_no']] == 2
-assert screen(m)[23].startswith('Drive 0(8)')
-assert any('R again; other key exits.' in r for r in rows)
-assert any(r.endswith('........!.*!........') for r in rows), rows
-print('PASS healthy trace, parameters, bursts, report and DOS re-initialization')
+assert runs == [('run', 3, 31)] + [('exec', 3, 31)] * 5, runs
+assert m.m[lbl['ev_count']] == 24 and m.m[lbl['burst_no']] == 6
+assert screen(m)[23].startswith('Drive  08')
+assert any(r.startswith(' ........!') and '*' in r and r.endswith('!........') for r in rows), rows
+print('PASS healthy running display, once-only parameters and re-initialization')
+
+# --- The figures cover the last ten readings; older readings drop out.
+m, calls = run([([2000] * 4 + [3000] * 6 + [3000] * 6, {})], stop_after=1)
+rows = screen(m)
+assert any('Average  300.0' in r for r in rows) and any('Min      300.0' in r for r in rows), rows
+assert any('Speed OK' in r for r in rows), rows
+m, calls = run([([3000] * 8, {})] * 6, stop_after=6)       # 48 readings: only the newest 32 are kept
+assert m.m[lbl['ev_count']] == 32
+assert any('Turns 48' in r for r in screen(m)), screen(m)
+print('PASS last-ten window and bounded history')
 
 # --- The latest reading is green in limits, red outside, grey when too slow to trust.
 for last, color in ((3000, 5), (3100, 2), (2900, 2), (1500, 15)):
-    m, calls = run([([3000, 3000, 3000, last], dict(first=10_000))], stop_after=1)
+    m, calls = run([([3000, 3000, 3000, last], {})], stop_after=1)
     rows = screen(m)
     r = next(i for i, row in enumerate(rows) if row.startswith(' Now'))
     assert m.m[0xd800 + r * 40 + 10] & 15 == color, (last, color, m.m[0xd800 + r * 40 + 10])
 print('PASS latest reading color')
 
-# --- Statistics start at the first reading within the limits.
-quick = [2300, 2600, 2800, 2920, 2990, 3002, 3001, 3000, 2999, 3000, 3001, 3000]
-m, calls = run([(quick, dict(first=1_500_000))], stop_after=1)
-rows = screen(m)
-assert any('Turns    8' in r for r in rows), rows
-assert any('Speed OK' in r for r in rows), rows
-assert not any('In limits at' in r or 'Slow spin-up' in r for r in rows), rows
-print('PASS spin-up readings excluded')
-
 # --- Verdicts.
 for readings, text in (([2800, 2805, 2795, 2800], 'Too slow'),
                        ([3200, 3205, 3195, 3200], 'Too fast'),
                        ([2800, 3200, 2800, 3200], 'Unstable'),
-                       ([3000, 3001, 3000, 3300, 3000], 'Drifts out of limits: 1 of 5'),
+                       ([3000, 3001, 3000, 3100, 3000, 3000], 'Unstable'),
                        ([3000, 3000], 'Too few revolutions'),
                        ([1500, 1600, 1800, 1900], 'Only slow readings')):
-    m, calls = run([(readings, dict(first=10_000))], stop_after=1)
+    m, calls = run([(readings, {})], stop_after=1)
     assert any(text in r for r in screen(m)), (text, screen(m))
 print('PASS verdicts')
 
-# --- Nothing readable: patient, then a distinct verdict with counters.
-m, calls = run([([], dict(valid=0, sync=0, bad=60))] * 7)
+# --- Nothing readable: it keeps going until a key is pressed and says what it sees.
+m, calls = run([([], dict(valid=0, sync=0, bad=60))] * 7, stop_after=7)
 rows = screen(m)
-assert [c[0] for c in calls].count('run') + [c[0] for c in calls].count('exec') == 6, calls
+assert [c[0] for c in calls].count('run') + [c[0] for c in calls].count('exec') == 7, calls
 assert any('No revolutions measured' in r for r in rows), rows
 assert any('Sync but no valid header' in r for r in rows), rows
-assert any('Headers 0  No sync 0  Bad 255' in r or 'Bad ' in r for r in rows), rows
-m, calls = run([([], dict(valid=0, sync=200, bad=2))] * 7)
+assert any('Bad ' in r for r in rows), rows
+m, calls = run([([], dict(valid=0, sync=200, bad=2))] * 3, stop_after=3)
 assert any('No sync: no disk, motor not turning' in r for r in screen(m)), screen(m)
-m, calls = run([([], dict(valid=30, sync=1, bad=0))] * 7)
+m, calls = run([([], dict(valid=30, sync=1, bad=0))] * 3, stop_after=3)
 assert any('Headers read, but never a full turn' in r for r in screen(m)), screen(m)
-print('PASS no readable headers: patience and distinct messages')
+print('PASS no readable headers: keeps trying, distinct messages')
 
 # --- Preconditions: open drive files or a silent drive stop the test before any payload.
 for opts, text in ((dict(buffers=5), 'Drive buffers in use'), (dict(buffers=3), 'Communication failed')):
@@ -242,38 +241,33 @@ for opts, text in ((dict(buffers=5), 'Drive buffers in use'), (dict(buffers=3), 
     assert any(text in r for r in screen(m)), screen(m)
     assert calls == [('check',)], calls
 m, calls = run([], present=False)
-assert any('No drive at selected unit' in r for r in screen(m))
-assert calls == []
+assert calls == [] and any('Select drive or any other key' in r for r in screen(m)), screen(m)
 # A disk DOS cannot initialize afterwards is a note on the report, not a failure.
-m, calls = run([(steady(18), dict(first=1_000_000))], stop_after=1, resync=4)
+m, calls = run([(steady(18), {})], stop_after=1, resync=4)
 rows = screen(m)
 assert any('Speed OK' in r for r in rows) and any('DOS after test: 21, READ ERROR,18,00' in r for r in rows), rows
-# DOS unable to position the head does not stop the test: the drive may be what is wrong.
-m, calls = run([(steady(18), dict(first=1_000_000))], stop_after=1, position=4)
+# DOS unable to read the disk first does not stop the test, and the page says so.
+m, calls = run([(steady(18), {})], stop_after=1, position=4)
+rows = screen(m)
 assert any(c[0] == 'run' for c in calls) and ('fetch', 18, 0) not in calls
-m2, calls2 = run([], position=4)         # (report rows are redrawn; the run itself proceeded)
-assert any(c[0] == 'run' for c in calls2)
+assert any('DOS: 21, READ ERROR,18,00' in r for r in rows) and any('Speed OK' in r for r in rows), rows
 m3, calls3 = run([], position=3)
 assert not any(c[0] == 'run' for c in calls3)
 assert any('Communication failed' in r for r in screen(m3)), screen(m3)
-print('PASS preconditions and DOS note')
+print('PASS preconditions and DOS notes')
 
 # --- Communication failure: reported, and DOS re-initialization still attempted.
-m, calls = run([(steady(18), dict(first=10_000))] * 3, comm_fail_at=2)
+m, calls = run([(steady(18), {})] * 3, comm_fail_at=2)
 rows = screen(m)
 assert any('Communication failed' in r for r in rows), rows
 assert any('Power-cycle the drive' in r for r in rows), rows
 assert calls[-1] == ('init',)
-m, calls = run([(steady(18), dict(first=10_000))], stop_after=1, resync=3)
+m, calls = run([(steady(18), {})], stop_after=1, resync=3)
 rows = screen(m)
-assert any('Drive did not re-initialize' in r for r in rows), rows
 assert any('Communication failed' in r for r in rows), rows
 print('PASS communication failures')
 
-# --- Event table limit and drive change.
-m, calls = run([(steady(18), dict(first=10_000))] * 15)
-assert m.m[lbl['ev_count']] >= 182 and m.m[lbl['ev_count']] <= 200
-m, calls = run([(steady(18), dict(first=10_000))], stop_after=1, keys=[ord('9')], unit=8,
-               until='speed_keys')
+# --- Drive change restarts the test.
+m, calls = run([(steady(18), {})], stop_after=1, keys=[ord('9')], unit=8, until='speed_keys')
 assert m.m[lbl['drv_dev']] == 9, m.m[lbl['drv_dev']]
-print('PASS event limit and drive selection restart')
+print('PASS drive selection restart')

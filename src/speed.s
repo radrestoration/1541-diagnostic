@@ -1,58 +1,47 @@
-; speed.s -- spindle speed test: motor started from rest, one line per measured
-; revolution, adjustable limits, and a verdict. Lives in the speed overlay.
+; speed.s -- spindle speed test: a running display of the latest revolution time as
+; RPM, with the average, minimum and maximum of the last ten readings and a verdict.
+; Lives in the speed overlay.
 ;
-; The drive payload (drive/speed.s) measures revolutions of whatever track the
-; head is over, with no help from DOS, in bursts
-; and cannot talk to the C64 while it runs, so the trace arrives burst by
-; burst. The first burst starts from a stopped spindle, so its timestamps are
-; measured from motor-on. Later bursts continue with the motor running; the
-; gap between bursts is not timed, so their times are relative to the burst.
+; The drive payload (drive/speed.s) measures revolutions of whatever track the head
+; is over, with no help from DOS, in short bursts. It cannot talk to the C64 while a
+; burst runs, so the display refreshes about once a second. The motor is simply left
+; running (or started), so readings appear as soon as the spindle gives them; the
+; test keeps trying until a key is pressed and says what it sees while it waits.
 .macpack longbranch
 .include "../inc/drive.inc"
-.import draw_screen, sel_present, select_drive_key, comm_fail, print_buffers_busy
-.import print_missing_drive, print_stat
+.include "../inc/print.inc"
+.import draw_screen, sel_present, select_drive_key, comm_fail, print_stat, sector_error
+.import select_return_wait
 .import sector_init, sector_fetch, sector_check_buffers
 .importzp sector_state, track, sector
 .import vid_pstr, vid_putc, vid_nl, vid_dec8
 .importzp vid_color
-.import key_wait, key_any, ui_tick
+.import key_wait, key_any
 .importzp testkey
 .import drv_write, drv_read, drv_run, drv_run_exec, drv_buf
 .importzp drv_src, drv_addr, drv_len, run_src, run_len, run_addr, run_wait, run_nres, run_key
 .import rpm_calculate
 .importzp rpm_period, rpm_low, rpm_high, rpm_value
-.export speed_test, speed_keys, speed_prepare, speed_run, speed_report, speed_stats
-.export ev_count, ev_rpm_lo, ev_rpm_hi, ev_time, ev_burst, burst_no, first_hdr
-.export sp_track, dos_note, tot_valid, tot_sync, tot_byte, tot_bad, n_rel, n_unrel, ok_idx, n_out, avg, wobble
+.export speed_test, speed_keys
+.export ev_count, ev_rpm_lo, ev_rpm_hi, burst_no
+.export tot_valid, tot_sync, tot_byte, tot_bad, n_rel, n_out, avg
 .export vmin, vmax, print_tenths
 .exportzp pv
 
-.macro PRINT s
-        jsr vid_pstr
-        .asciiz s
-.endmacro
-.macro COLOR c
-        lda #c
-        sta vid_color
-.endmacro
 
 C_RED    = 2
 C_GREEN  = 5
 C_YELL   = 7
 C_WHITE  = 1
 C_GREY   = 15
-C_DARK   = 11
 
-DEF_LOW  = 2950             ; default limits, RPM tenths: 295.0 .. 305.0
+DEF_LOW  = 2950             ; limits, RPM tenths: 295.0 .. 305.0
 DEF_HIGH = 3050
-LIM_STEP = 10               ; 1.0 RPM per key press
 MIN_RELIABLE = 2000         ; below 200 RPM a missed header could pass as a revolution
-MAX_EVENTS   = 200
-REST_TICKS   = 92           ; 65.5 ms ticks the spindle rests before the first burst (~6 s)
-BURST_TICKS  = 56           ; payload burst length (~3.7 s)
-FIRST_WAIT   = 40           ; 250 ms steps: rest + burst, then the payload is finished
-NEXT_WAIT    = 16
-PATIENCE     = 6            ; bursts to wait for the first readable revolution (~25 s)
+MAX_EVENTS   = 32           ; the newest readings; older ones are dropped
+WINDOW       = 10           ; readings behind the average, minimum and maximum
+BURST_TICKS  = 8            ; payload burst length in 65.5 ms ticks (~0.5 s)
+BURST_WAIT   = 3            ; 250 ms steps the host waits for a burst
 SCALE_BASE   = 2700         ; bar scale: 270.0 .. 330.0 RPM in 20 columns of 3 RPM
 SCALE_STEP   = 30
 
@@ -61,12 +50,10 @@ sp_i:      .res 1
 sp_t:      .res 2
 pv:        .res 2           ; value printed by print_tenths
 pd:        .res 4
-sp_n:      .res 1
 sp_class:  .res 1
 sp_off:    .res 1
 sp_left:   .res 1
-sp_c:      .res 3           ; cycle count to convert
-sp_ct:     .res 3
+sp_c:      .res 3
 sp_mk:     .res 1
 sp_lo:     .res 1
 sp_hi:     .res 1
@@ -79,27 +66,21 @@ rem:       .res 3
 ev_count:    .res 1
 ev_rpm_lo:   .res MAX_EVENTS
 ev_rpm_hi:   .res MAX_EVENTS
-ev_time:     .res MAX_EVENTS
-ev_burst:    .res MAX_EVENTS
 burst_no:    .res 1
+turns:       .res 2
 tot_valid:   .res 2
 tot_sync:    .res 2
 tot_byte:    .res 2
 tot_bad:     .res 2
-first_hdr:   .res 2         ; first valid header, tenths since motor-on; $FFFF none
-sp_track:    .res 1         ; track the headers came from, 0 if none
+dos_pre:     .res 1         ; DOS could not read the disk before the test
 dos_note:    .res 1         ; DOS did not re-initialize after the test
-sp_ctl:      .res 3         ; mode, rest ticks, burst ticks
-sp_running:  .res 1         ; 1 while bursts are still being collected
+running:     .res 1
 n_rel:       .res 1
-n_unrel:     .res 1
-ok_idx:      .res 1
 n_out:       .res 1
 sum:         .res 3
 vmin:        .res 2
 vmax:        .res 2
 avg:         .res 2
-wobble:      .res 2
 
 .segment "SPEEDOVERLAY"
 speed_test:
@@ -112,30 +93,24 @@ speed_test:
         lda #>DEF_HIGH
         sta rpm_high+1
 speed_restart:
-        jsr draw_screen
-        lda #C_WHITE
-        sta vid_color
-        PRINT "Speed Test"
-        jsr vid_nl
         lda #0
-        sta ev_count
-        sta burst_no
+        ldx #(dos_note-ev_count)
+:       sta ev_count,x          ; events, burst count, totals and flags
+        dex
+        bpl :-
         jsr sel_present
         bne :+
-        lda #C_RED
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp speed_keys
-:       jsr speed_prepare
-        bcs speed_keys
-        lda #1
-        sta sp_running
-        jsr speed_report        ; spinning-up screen
+        jsr draw_screen
+        jmp speed_wait
+:       lda #1
+        sta running
+        jsr speed_report
+        jsr speed_prepare
+        bcs speed_wait          ; the reason is on screen
         jsr speed_run
-        bcs speed_keys          ; a failure is on screen; keep it there
+        bcs speed_wait
         lda #0
-        sta sp_running
+        sta running
         jsr speed_report
 speed_keys:
         jsr key_wait
@@ -144,35 +119,24 @@ speed_keys:
         jmp speed_restart
 :       cmp #'R'
         jeq speed_restart
-speed_exit: rts
+        rts
+speed_wait:
+        jsr select_return_wait
+        bcc :+
+        jmp speed_restart
+:       rts
 
-; ---------------------------------------------------------------------------
 ; The payload overwrites drive RAM $0300-$07FF, so no DOS file may be open.
-; DOS is used only to park the head on track 18 with the matching density
-; setting; if it cannot read the disk the test goes ahead regardless, because
-; a drive too slow or too fast for DOS is what this test is for.
-; C=1 after printing why the test cannot start.
+; DOS is only used to park the head on track 18 and start the motor; if it cannot
+; read the disk the test goes ahead regardless (the drive may be what is wrong), and
+; the page says what DOS reported. C=1 after printing why the test cannot start.
 speed_prepare:
         jsr sector_check_buffers
-        bcc @buffers_free
-        lda #C_RED
-        sta vid_color
-        lda sector_state
-        cmp #5
-        bne :+
-        jsr print_buffers_busy
-        jsr vid_nl
+        bcc @free
+        jsr sector_error
         sec
         rts
-:       jsr comm_fail
-        sec
-        rts
-@buffers_free:
-        lda #C_GREY
-        sta vid_color
-        PRINT " Positioning head"
-        jsr vid_nl
-        jsr sector_init
+@free:  jsr sector_init
         bcs @unread
         lda #18
         sta track
@@ -184,49 +148,22 @@ speed_prepare:
         lda sector_state
         cmp #3
         bne :+
-        lda #C_RED
-        sta vid_color
         jsr comm_fail
         sec
         rts
-:       lda #C_YELL
-        sta vid_color
-        PRINT " DOS cannot read the disk."
-        jsr vid_nl
-        PRINT " Measuring anyway."
-        jsr vid_nl
+:       lda #1
+        sta dos_pre
 @ok:    clc
         rts
 
-; ---------------------------------------------------------------------------
-; Run bursts until a key is pressed, the event table is full, or (when no
-; revolution has been read) the patience runs out. Always re-initializes the
-; disk afterwards: the payload keeps its events in the drive's BAM buffer.
+; Bursts until a key is pressed. Always re-initializes the disk afterwards: the
+; payload keeps its events in the drive's BAM buffer.
 speed_run:
-        lda #0
-        sta tot_valid
-        sta tot_valid+1
-        sta tot_sync
-        sta tot_sync+1
-        sta tot_byte
-        sta tot_byte+1
-        sta tot_bad
-        sta tot_bad+1
-        lda #$FF
-        sta first_hdr
-        sta first_hdr+1
-        lda #0
-        sta sp_track
-        sta dos_note
-        lda #1
-        sta sp_ctl
-        lda #REST_TICKS
-        sta sp_ctl+1
-@burst: lda #BURST_TICKS
-        sta sp_ctl+2
-        lda #<sp_ctl
+@burst: lda burst_no
+        bne @nowrite
+        lda #<burst_params      ; mode 0 (motor on, keep going), burst length
         sta drv_src
-        lda #>sp_ctl
+        lda #>burst_params
         sta drv_src+1
         lda #<$07C0
         sta drv_addr
@@ -238,6 +175,7 @@ speed_run:
         sta drv_len+1
         jsr drv_write
         bcs @comm
+@nowrite:
         lda #0
         sta run_key
         sta testkey
@@ -247,6 +185,8 @@ speed_run:
         sta run_addr+1
         lda #31
         sta run_nres
+        lda #BURST_WAIT
+        sta run_wait
         lda burst_no
         bne @resume
         lda #<pl_speed
@@ -257,90 +197,45 @@ speed_run:
         sta run_len
         lda #>(pl_speed_end-pl_speed)
         sta run_len+1
-        lda #FIRST_WAIT
-        sta run_wait
         jsr drv_run
         jmp @ran
 @resume:
-        lda #NEXT_WAIT
-        sta run_wait
         jsr drv_run_exec
 @ran:   bcs @comm
         jsr speed_collect
         bcs @comm
-        jsr speed_report
-        lda #0
-        sta sp_ctl              ; later bursts keep the motor running
         inc burst_no
+        bne :+
+        dec burst_no
+:       jsr speed_report
         lda run_key
         bne @stop
         jsr key_any
-        bne @stop
-        lda ev_count
-        cmp #MAX_EVENTS-18
-        bcs @stop
-        cmp #1
-        bcs @burst
-        lda burst_no
-        cmp #PATIENCE
-        jcc @burst
+        beq @burst
 @stop:  jmp speed_resync
 @comm:  jsr vid_nl
         jsr comm_fail
-        PRINT " Power-cycle the drive."
-        jsr vid_nl
+        PRINTLN " Power-cycle the drive"
         jsr speed_resync
         sec
         rts
+burst_params: .byte 0, 0, BURST_TICKS
 
 ; Parse one burst: drv_buf+17.. holds the payload summary.
 speed_collect:
-        lda drv_buf+19          ; valid headers
+        ldx #0
+        ldy #19
+:       lda drv_buf,y           ; valid headers, sync, byte-ready and bad counts
         clc
-        adc tot_valid
-        sta tot_valid
+        adc tot_valid,x
+        sta tot_valid,x
         bcc :+
-        inc tot_valid+1
-:       lda drv_buf+20
-        clc
-        adc tot_sync
-        sta tot_sync
-        bcc :+
-        inc tot_sync+1
-:       lda drv_buf+21
-        clc
-        adc tot_byte
-        sta tot_byte
-        bcc :+
-        inc tot_byte+1
-:       lda drv_buf+22
-        clc
-        adc tot_bad
-        sta tot_bad
-        bcc :+
-        inc tot_bad+1
-:       lda sp_track            ; the track the payload found, from any burst
-        bne :+
-        lda drv_buf+31
-        sta sp_track
-:       lda burst_no            ; spin-up timing exists for the first burst only
-        bne @events
-        lda drv_buf+27
-        and drv_buf+26
-        and drv_buf+25
-        cmp #$FF
-        beq @events
-        lda drv_buf+25
-        sta sp_c
-        lda drv_buf+26
-        sta sp_c+1
-        lda drv_buf+27
-        sta sp_c+2
-        jsr cycles_to_tenths
-        sta first_hdr
-        lda #0
-        sta first_hdr+1
-@events:
+        inc tot_valid+1,x
+:       iny
+        inx
+        inx
+        cpx #8
+        bne :--
         lda drv_buf+17
         sta sp_left
         bne :+
@@ -367,14 +262,6 @@ speed_collect:
         sta rpm_period+1
         lda drv_buf+2,x
         sta rpm_period+2
-        lda drv_buf+3,x
-        sta sp_c
-        lda drv_buf+4,x
-        sta sp_c+1
-        lda drv_buf+5,x
-        sta sp_c+2
-        jsr cycles_to_tenths
-        sta sp_t
         jsr rpm_calculate
         bcs @skip
         lda rpm_value+3
@@ -393,16 +280,24 @@ speed_collect:
         sta rpm_value+1
 @store: ldx ev_count
         cpx #MAX_EVENTS
-        bcs @skip
-        lda rpm_value
+        bcc @add
+        ldx #0                  ; full: drop the oldest reading
+@shift: lda ev_rpm_lo+1,x
+        sta ev_rpm_lo,x
+        lda ev_rpm_hi+1,x
+        sta ev_rpm_hi,x
+        inx
+        cpx #MAX_EVENTS-1
+        bne @shift
+        beq @write
+@add:   inc ev_count
+@write: lda rpm_value
         sta ev_rpm_lo,x
         lda rpm_value+1
         sta ev_rpm_hi,x
-        lda sp_t
-        sta ev_time,x
-        lda burst_no
-        sta ev_burst,x
-        inc ev_count
+        inc turns
+        bne @skip
+        inc turns+1
 @skip:  lda sp_off
         clc
         adc #6
@@ -425,39 +320,10 @@ speed_resync:
         lda sector_state
         cmp #3
         bne @ok
-        lda #C_RED
-        sta vid_color
-        PRINT " Drive did not re-initialize."
-        jsr vid_nl
         jsr comm_fail
         sec
         rts
 @ok:    clc
-        rts
-
-; ---------------------------------------------------------------------------
-; Cycles (sp_c, 24-bit) to tenths of a second, clamped to 255.
-cycles_to_tenths:
-        ldx #0
-@sub:   sec
-        lda sp_c
-        sbc #<100000
-        sta sp_ct
-        lda sp_c+1
-        sbc #>100000
-        sta sp_ct+1
-        lda sp_c+2
-        sbc #^100000
-        bcc @done
-        sta sp_c+2
-        lda sp_ct
-        sta sp_c
-        lda sp_ct+1
-        sta sp_c+1
-        inx
-        bne @sub
-        dex
-@done:  txa
         rts
 
 ; 0 below limits, 1 within, 2 above, for event X.
@@ -624,13 +490,11 @@ put_digit:
         jmp vid_putc
 
 ; ---------------------------------------------------------------------------
-; Statistics over the stored events. Readings below MIN_RELIABLE are counted
-; but not averaged. Once a reading is within the limits (the spindle has
-; locked on), only that reading and later ones are judged.
+; Statistics over the newest WINDOW readings. Readings below MIN_RELIABLE are
+; not averaged.
 speed_stats:
         lda #0
         sta n_rel
-        sta n_unrel
         sta n_out
         sta sum
         sta sum+1
@@ -639,38 +503,19 @@ speed_stats:
         sta vmax+1
         sta avg
         sta avg+1
-        sta wobble
-        sta wobble+1
         lda #$FF
-        sta ok_idx
         sta vmin
         sta vmin+1
         ldx #0
-@scan:  cpx ev_count
-        bcs @window
-        jsr is_reliable
-        bcs @rel
-        inc n_unrel
-        jmp @nx
-@rel:   lda ok_idx
-        cmp #$FF
-        bne @nx
-        jsr classify
-        cmp #1
-        bne @nx
-        stx ok_idx
-@nx:    inx
-        jmp @scan
-@window:
-        ldx #0
-        lda ok_idx
-        cmp #$FF
-        beq @loop
+        lda ev_count
+        cmp #WINDOW+1
+        bcc @loop
+        sbc #WINDOW
         tax
 @loop:  cpx ev_count
         bcs @done
         jsr is_reliable
-        bcc @skip
+        bcc @next
         inc n_rel
         clc
         lda sum
@@ -707,9 +552,9 @@ speed_stats:
         sta vmax+1
 @cls:   jsr classify
         cmp #1
-        beq @skip
+        beq @next
         inc n_out
-@skip:  inx
+@next:  inx
         jmp @loop
 @done:  lda n_rel
         beq @end
@@ -728,29 +573,6 @@ speed_stats:
         sta avg
         lda num+1
         sta avg+1
-        sec                     ; wobble = (max - min) * 1000 / average, in tenths of a percent
-        lda vmax
-        sbc vmin
-        sta num
-        lda vmax+1
-        sbc vmin+1
-        sta num+1
-        lda #0
-        sta num+2
-        jsr mul10
-        jsr mul10
-        jsr mul10
-        lda avg
-        sta den
-        lda avg+1
-        sta den+1
-        ora den
-        beq @end
-        jsr div24
-        lda num
-        sta wobble
-        lda num+1
-        sta wobble+1
 @end:   rts
 
 ; C=1 if event X is a reliable reading (at least MIN_RELIABLE).
@@ -765,34 +587,6 @@ is_reliable:
 @yes:   sec
         rts
 @no:    clc
-        rts
-
-mul10:                          ; num *= 10 (24-bit)
-        lda num
-        sta sp_ct
-        lda num+1
-        sta sp_ct+1
-        lda num+2
-        sta sp_ct+2
-        asl num
-        rol num+1
-        rol num+2
-        ldy #3
-:       asl sp_ct
-        rol sp_ct+1
-        rol sp_ct+2
-        dey
-        bne :-
-        clc
-        lda num
-        adc sp_ct
-        sta num
-        lda num+1
-        adc sp_ct+1
-        sta num+1
-        lda num+2
-        adc sp_ct+2
-        sta num+2
         rts
 
 div24:                          ; num = num / den (den 16-bit, non-zero)
@@ -832,16 +626,12 @@ div24:                          ; num = num / den (den 16-bit, non-zero)
         rts
 
 ; ---------------------------------------------------------------------------
-; Redraw the page from the stored events: latest reading, figures and verdict.
+; Redraw the page: limits, what DOS said, the latest reading with a bar, the
+; figures for the last readings, and a verdict or what is seen while waiting.
 speed_report:
         jsr draw_screen
-        lda #C_WHITE
-        sta vid_color
-        PRINT "Speed Test"
-        jsr vid_nl
-        lda #C_GREY
-        sta vid_color
-        PRINT " Limits "
+        PRINTLNC C_WHITE, "Speed Test"
+        PRINTC C_GREY, " Limits "
         lda rpm_low
         sta pv
         lda rpm_low+1
@@ -853,33 +643,20 @@ speed_report:
         lda rpm_high+1
         sta pv+1
         jsr print_tenths
-        PRINT " RPM"
+        PRINTLN " RPM"
+        lda dos_pre
+        beq :+
+        COLOR C_YELL            ; so a read problem is not mistaken for a speed problem
+        PRINT " DOS: "
+        jsr print_stat
         jsr vid_nl
-        jsr vid_nl
+:       jsr vid_nl
         jsr speed_stats
-        lda sp_running
-        beq @figures_check
         lda ev_count
-        bne @measuring
-        lda #C_YELL
-        sta vid_color
-        PRINT " Spinning up"
-        jmp @status_end
-@measuring:
-        lda #C_GREY
-        sta vid_color
-        PRINT " Measuring; any key stops"
-@status_end:
-        jsr vid_nl
-        jsr vid_nl
-@figures_check:
-        lda ev_count
-        jeq @verdict
+        jeq @waiting
         lda n_rel
-        jeq @verdict
-        lda #C_WHITE
-        sta vid_color
-        PRINT " Now      "
+        jeq @slow
+        PRINTC C_WHITE, " Now      "
         ldx ev_count
         dex
         stx sp_i
@@ -898,10 +675,7 @@ speed_report:
         lda ev_rpm_hi,x
         sta pv+1
         jsr print_tenths
-        lda #C_GREY
-        sta vid_color
-        PRINT " RPM"
-        jsr vid_nl
+        PRINTLNC C_GREY, " RPM"
         PRINT " "
         ldx sp_i
         jsr print_bar
@@ -926,50 +700,59 @@ speed_report:
         sta pv+1
         jsr print_tenths
         jsr vid_nl
-        PRINT " Turns    "
-        lda n_rel
+        PRINT " (last 10 readings)  Turns "
+        lda turns+1
+        bne :+
+        lda turns
         jsr vid_dec8
+        jmp @turned
+:       PRINT "99+"
+@turned:
         jsr vid_nl
         jsr vid_nl
-@verdict:
-        lda sp_running
-        beq @judge
         lda n_rel
         cmp #3
-        bcc @footer             ; too early to judge
-@judge: jsr speed_verdict
-@footer:
-        lda #C_GREY
-        sta vid_color
-        lda sp_running
-        bne @done
-        lda dos_note
+        bcs @verdict
+        lda running
+        jne @footer
+        PRINTLNC C_YELL, " Too few revolutions to judge"
+        jmp @footer
+@verdict:
+        jsr speed_verdict
+        jmp @footer
+@slow:  PRINTLNC C_YELL, " Only slow readings (under 200 RPM)"
+        jmp @footer
+@waiting:
+        lda running
         beq :+
-        lda #C_YELL
-        sta vid_color
-        PRINT " DOS after test: "
+        PRINTC C_YELL, " Waiting for a revolution"
+        jmp @why
+:       PRINTC C_RED, " No revolutions measured"
+@why:   jsr vid_nl
+        jsr speed_why
+@footer:
+        COLOR C_GREY
+        lda running
+        beq :+
+        PRINT " Any key stops"
+        jmp vid_nl
+:       lda dos_note
+        beq :+
+        PRINTC C_YELL, " DOS after test: "
         jsr print_stat
         jsr vid_nl
-        lda #C_GREY
-        sta vid_color
-:       PRINT " R again; other key exits."
-        jsr vid_nl
-@done:  rts
+        COLOR C_GREY
+:       PRINT " R again; other key exits"
+        jmp vid_nl
 
-SPINUP_WARN = 30            ; display threshold: warn if locking takes over 3.0 s
-
+; The last ten readings against the limits.
 speed_verdict:
-        lda ev_count
-        jeq @none
-        lda n_rel
-        jeq @slow_only
-        cmp #3
-        jcc @few
-        lda ok_idx
-        cmp #$FF
-        jeq @never
-        jmp @judge
-@never: lda avg+1
+        lda n_out
+        bne @bad
+        PRINTC C_GREEN, " Speed OK"
+        jmp vid_nl
+@bad:   COLOR C_RED
+        lda avg+1
         cmp rpm_low+1
         bcc @slow
         bne :+
@@ -984,51 +767,26 @@ speed_verdict:
         cmp avg
         bcc @fast
 @unstable:
-        lda #C_RED
-        sta vid_color
-        PRINT " Unstable: never within limits."
+        PRINT " Unstable: outside the limits"
         jmp vid_nl
-@slow:  lda #C_RED
-        sta vid_color
-        PRINT " Too slow: below the lower limit."
+@slow:  PRINT " Too slow"
         jmp vid_nl
-@fast:  lda #C_RED
-        sta vid_color
-        PRINT " Too fast: above the upper limit."
+@fast:  PRINT " Too fast"
         jmp vid_nl
-@judge: lda n_out
-        bne :+
-        lda #C_GREEN
-        sta vid_color
-        PRINT " Speed OK: all revolutions in limits."
-        jmp vid_nl
-:       lda #C_RED
-        sta vid_color
-        PRINT " Drifts out of limits: "
-        lda n_out
-        jsr vid_dec8
-        PRINT " of "
-        lda n_rel
-        jsr vid_dec8
-        jmp vid_nl
-@few:   lda #C_YELL
-        sta vid_color
-        PRINT " Too few revolutions to judge."
-        jmp vid_nl
-@slow_only:
-        lda #C_YELL
-        sta vid_color
-        PRINT " Only slow readings (<200 RPM)."
-        jsr vid_nl
-        PRINT " Not reliable as revolutions."
-        jmp vid_nl
-@none:  lda #C_RED
-        sta vid_color
-        PRINT " No revolutions measured."
-        jsr vid_nl
-        lda #C_GREY
-        sta vid_color
-        PRINT " Headers "
+
+; What the drive's reads say while no revolution has been measured: header, no-sync
+; and bad-block counts, and what they suggest.
+speed_why:
+        lda tot_valid
+        ora tot_valid+1
+        ora tot_sync
+        ora tot_sync+1
+        ora tot_byte
+        ora tot_byte+1
+        ora tot_bad
+        ora tot_bad+1
+        jeq @none               ; no burst has finished yet
+        PRINTC C_GREY, " Headers "
         lda tot_valid
         jsr vid_dec8
         PRINT "  No sync "
@@ -1044,18 +802,17 @@ speed_verdict:
         lda tot_bad
         cmp tot_sync
         bcc @nosync
-        PRINT " Sync but no valid header: speed"
-        jsr vid_nl
-        PRINT " far off, wrong disk or bad track 18."
+        PRINTLN " Sync but no valid header: speed"
+        PRINT " far off, wrong disk or bad track 18"
         jmp vid_nl
 @nosync:
-        PRINT " No sync: no disk, motor not turning"
-        jsr vid_nl
-        PRINT " or a read-electronics fault."
+        PRINTLN " No sync: no disk, motor not turning"
+        PRINT " or a read-electronics fault"
         jmp vid_nl
 @partial:
-        PRINT " Headers read, but never a full turn."
+        PRINT " Headers read, but never a full turn"
         jmp vid_nl
+@none:  rts
 
 pl_speed:
         .incbin "../build/speed.bin"

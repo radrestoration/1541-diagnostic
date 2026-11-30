@@ -39,7 +39,7 @@ SHOTS = [
     ("baseline", [("B", "key_wait")]),
     ("speed", [("S", "speed_keys")]),
     ("alignment", [("A", "alignment_table_keys")]),
-    ("directory", [("D", "dir_wait")]),
+    ("scan", [("E", "scan_wait")]),
     ("viewer", [("V", "sector_loop"), ("R", "sector_loop")]),
 ]
 

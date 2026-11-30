@@ -4,6 +4,81 @@ How the cartridge works, the facts that cost time to learn, and how it is tested
 User-facing description, safety notes, verification status and the to-do list are in
 [README.md](README.md).
 
+## Handover (2026-11-30)
+
+**State.** Version 0.1 (alpha), menu title `v0.1`, first release tag intended `v0.1.0`.
+Release rules (`make release`, `make publish TAG=v0.1.0`, `DRY=1` to preview) and
+`CHANGELOG.md` are in place and were dry-run; nothing has been tagged or pushed. HEAD is
+`Add screenshots`; about 28 files of later work are **uncommitted** (menu/key
+consistency, probe/footer, scan table, alignment speed-up, speed-test rewrite, print
+macros). `make test` passes on that tree; the VICE suite (`make vice-test`) was only
+run piecemeal (alignment timing, speed test at 300 and 270 RPM), not in full.
+
+**User preferences.** Do not stage or commit anything unless asked. Keep replies short.
+The user does the final README check and the full test runs; light testing is enough.
+Screenshots (`tools/screenshots.py`, rendered from VICE memory, `screenshots/`) are
+paused until the UI settles; the README still points at six pictures that are now out
+of date (menu footer, speed, scan).
+
+**UI conventions now in force** (keep new pages consistent):
+- Any key that is not one of a page's commands exits it, or stops a running test. Pages
+  that finish say *Select drive or any other key to return to menu* (`select_return_wait`
+  in `main.s`, C=1 means a drive key was pressed and the page should restart).
+  Destructive tools need an explicit `Y`; any other key cancels. Text-entry pages
+  (format name/ID, DOS command, manual stepping) keep STOP as the exit.
+- No "..." in messages, no trailing full stop on key hints, no "No drive at selected
+  unit" in page bodies (row 24 shows it). Errors that come from `sector_init` or
+  `sector_fetch` go through `sector_error` (resident, in `sector.s`).
+- Footer: each unit is `08`..`11` on a background (green = answered the probe, dark grey =
+  not), key digit brighter and yellow on the selected drive; `Probe` always has a light
+  background. Row 24 reads *Scanning units 8-11* during a probe. The menu is drawn
+  before the first probe; the footer redraws in place (no pre-clear) to avoid flicker.
+- Text output is only through the `inc/print.inc` macros (see Working conventions).
+
+**Recent changes worth knowing.**
+- Disk error scan (`E`, `G`) is now a per-track table (OK or bad count, first bad
+  sector in the summary). It lives in the main overlay, so the menu loads the overlay first.
+- Alignment table: `align` payload is linked at `$0400` and uploaded once; the table skips
+  the outward sample (bit 7 of the sector-count parameter); about 2.4 s per track. Between
+  column shows 0 when nothing is readable there (timeouts at the half-track are normal).
+- Speed test: no spindle stop and no spin-up page; 0.5 s bursts, display refreshes about
+  once a second; figures are over the last 10 readings; keeps trying until a key is
+  pressed and shows header/no-sync/bad counts and DOS's own status while it has nothing.
+  The payload's mode 1 (stop motor and rest) and first-header timing are now unused.
+- "Initialize disk" menu entry removed; `Q/F` is quick/slow format; `K` (full DOS format
+  with name and ID) still works but is not listed.
+- Fixed in the file performance test: the outer reads skip the buffer guard because DOS
+  leaves buffer 3 flagged after a file write.
+
+**Open items and decisions waiting.**
+- Code size: the ROM data is about 30 KB (resident about 12.5 KB, overlays about 14 KB,
+  text about 7.8 KB of that). Planned clean-up, in order: shared per-tool blocks (missing
+  drive / init error / wait) into helpers, `print_stat` with newline, shorter text, one
+  copy of the header-capture code for the alignment and speed payloads. The user wants
+  repeated code removed as the work goes on and said the 1571 and CIA features can go;
+  **not yet decided** whether to drop them from the EasyFlash build or only from a
+  KERNAL image (README and CHANGELOG still list them).
+- One ROM request: someone asked for a KERNAL-ROM version for the One ROM bootloader
+  (replaces the KERNAL, optionally BASIC as well: 8 KB or 16 KB at `$E000` / `$A000`). Needs
+  the bootloader's image format and size limits first; the program would have to shrink to
+  8-16 KB or be split or compressed. The C64 RAM test matters little there: a bad-RAM C64
+  needs fixing before a drive can be checked.
+- Head exerciser tidy-up (drop the separate manual page), a UI pass after real-hardware
+  use, real-drive validation of everything marked "no" in the README table.
+
+**Gotchas for the next session.**
+- After editing, `make test` can fail in `test_easyflash.py` with a stale CRT because
+  `build/easyflash.bin` and `diag.crt` get the same timestamp; `touch build/easyflash.bin`
+  then `make diag.crt` fixes it.
+- `src/refs.inc` is committed and only regenerated when `DRIVES/dos*.bin` changes, so a
+  clean clone builds without the ROM images.
+- Resident code must not call overlay routines (an overlay is only loaded by the menu
+  entry that needs it). `sector_error`, `select_return_wait` and `print_select_return`
+  are resident on purpose. Long branches in the larger files need `jeq`/`jne` (longbranch).
+- The 1541 drive cannot answer while a payload runs; never poll it during one (see
+  Drive payloads). Payloads that must survive DOS jobs belong in `$0400-$06FF`.
+- VICE console mode crashes at start-up often; the helper scripts retry.
+
 ## Architecture
 
 **C64 side.** Resident code in bank 0 plus three RAM overlays (below). Own video
@@ -14,8 +89,8 @@ detected), own IEC (`iec.s`: LISTEN/TALK/second/out/in/EOI, timeouts on CIA1 tim
 execute / read (`M-W`, `M-E`, `M-R`), the status line, DOS jobs, and `drv_run`, which
 uploads a payload, executes it, waits, and reads its results.
 
-**Drive payloads** (`drive/*.s`) are flat binaries linked at `$0300` and embedded with
-`.incbin`. Convention (`inc/drive.inc`): code at `$0300`, parameters at `$0770+`,
+**Drive payloads** (`drive/*.s`) are flat binaries linked at `$0300` (`align` at `$0400`) and
+embedded with `.incbin`. Convention (`inc/drive.inc`): code at `$0300`, parameters at `$0770+`,
 results at `$0780+`, `$077F` set to `$A5` when finished. Payloads run with `SEI`: the
 drive's ATN interrupt would otherwise reset its stack, so the C64 must not talk to the
 drive while one runs; it waits the known run time and then retries its read until the
@@ -44,7 +119,7 @@ Every bank mirrors bank 0's ROML so the NMI vector stays mapped while banking.
 |------|--------------|---------|
 | 0 | resident program (`$8000-$BFFF`; about 512 bytes free) | in place |
 | 1 | drive RAM-test payloads (`$A000-$A3F7`), file overlay (`$B000-$BFFF`) | `$0900-$0CFF` (payloads), `$1000-$1FFF` |
-| 2 | main overlay: BAM, DOS format, alignment, 1571 mode, disk baseline (about 430 bytes free) | `$1000-$2DFF` |
+| 2 | main overlay: BAM, DOS format, alignment, error scan, 1571 mode, disk baseline (about 1.2 KB free) | `$1000-$2DFF` |
 | 3 | speed overlay: speed screen, drive payload, RPM arithmetic (about 3.6 KB free) | `$1000-$2FFF`; data at `$3000` |
 
 The C64 RAM test overwrites all of these RAM areas, so every menu entry reloads its
@@ -56,7 +131,7 @@ the baseline skips the tests that depend on the staged RAM.
 ### Screen layout
 
 `draw_screen` clears the page and draws the footer; `draw_footer` redraws rows 23
-(drive selector, `(P)robe`) and 24 (cached DOS status) without disturbing the cursor,
+(drive selector, `Probe`) and 24 (cached DOS status) without disturbing the cursor,
 colours or reverse flag, and is also called by `cache_status`. Content scrolls only
 between row `vid_top` (1) and row 22. Pages print their own title on row 0; only the
 main menu prints the cartridge title. Convention: titles and messages use initial
@@ -99,6 +174,11 @@ capitals, not all caps; results go in a fixed column via `res_ok` / `res_fail` /
 
 ## Feature internals
 
+**Error scan** (`sector.s`, main overlay): reads every sector with DOS jobs and fills one table
+cell per track (`scan_place` maps track to row and column: two columns for 35 tracks, four
+for 70). Progress dots from `ui_tick` are parked on row 22 (`align_dots`) so they do not land
+in the table. The first bad sector is kept in `scan_ft/fs/fj`.
+
 **Directory** opens `$` on DOS channel 0 and reads the BASIC listing, closing the
 channel on exit or drive change; a first version sent `I` and raw jobs, which looked
 like a format to the user.
@@ -107,7 +187,7 @@ like a format to the user.
 payload samples up to 16 headers at the centre and at the half-track inward, plus the
 outward half-track in detail mode. Percentages are valid headers among candidates
 (data blocks excluded); at the half-track, valid same-ID headers from any standard
-track count. The scan is not Jani's measurement. The wait per track is about 2 s; the
+track count. The scan is not Jani's measurement. The `align` payload is linked at `$0400` (DOS buffers 1-3), which DOS jobs leave alone, so the table uploads it once and only re-runs it (`drv_run_exec`) for each track; the table also sets bit 7 of the sector-count parameter to skip the unused outward half-track sample. The wait per track is 1.5 s, about the longest the payload can run without a sync (about 2.4 s a track in all, 35 tracks in about 80 s under VICE); the
 keyboard is sampled every 10 ms during the wait (`run_key` in `drv.s`), which is how
 any key stops it.
 
@@ -116,8 +196,9 @@ first good header, keeps an anchor header and a seen-set, records an event when 
 anchor sector returns with every other sector seen once, and counts bad blocks,
 duplicates, incomplete sets, sync and byte timeouts. Up to 18 events (24-bit period and
 end time) are left at `$0700`, the DOS BAM buffer, so the host re-initializes the disk
-afterwards. The UI (`src/speed.s`) keeps up to 200 events and recomputes statistics
-when the limits change.
+afterwards. The UI (`src/speed.s`) runs 0.5 s bursts back to back (the payload is uploaded once, then
+re-run with `drv_run_exec`), keeps the newest 32 readings and shows statistics over the last 10.
+The payload's spin-down mode and first-header timing are no longer used by the UI.
 
 **Active CIA test** failure bytes. Timer byte: `$01/$02` timer A count/underflow
 timeout, `$04/$08` timer B. Control byte: `$01/$02` missing A/B interrupt status,
@@ -160,6 +241,11 @@ stops it without scratching.
   read the disk; 31499 worked.
 
 ## Working conventions
+
+- Text goes through the macros in `inc/print.inc` (`PRINT`, `PRINTLN`, `PRINTC`, `PRINTLNC` and
+  the `...2` forms with a blank line): one call to `vid_pstr`, which treats ASCII 10 inside a
+  string as a newline and a byte of `$80+n` as "set colour n". Do not write `PRINT` followed by
+  `jsr vid_nl`, or `COLOR` followed by `PRINT`.
 
 - Clean room: do not copy from Jani's cartridge, Zibri's speed test, Commodore listings
   or ROM bytes. `DRIVES/` ROMs are for checksums and emulation only.

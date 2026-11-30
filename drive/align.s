@@ -1,5 +1,7 @@
 ; Compare header readability at the DOS track and each adjacent half-step.
-; Parameters at DRV_PARAM: sector count, track, ID2, ID1. Results +16..18 are valid
+; Linked at $0400 so it survives DOS jobs and can be uploaded once.
+; Parameters at DRV_PARAM: sector count (bit 7 set: leave out the outward half-track
+; sample, whose results are then not updated), track, ID2, ID1. Results +16..18 are valid
 ; captures, +19..21 timeout codes (0, 1 or 2), +22..24 sync attempts,
 ; +25 is the most recently observed center track (zero means none), and
 ; +26..28 count candidate headers (data blocks excluded).
@@ -14,6 +16,7 @@ valid = DRV_PARAM+13
 capture_error = DRV_PARAM+14
 rpm_sync_outer = 16
 rpm_capture_via_so = 1
+skip_out = DRV_RESULT+31
 candidate = DRV_RESULT+29
 saved_pcr = DRV_RESULT+30
 
@@ -21,6 +24,12 @@ saved_pcr = DRV_RESULT+30
         php
         sei
         cld
+        lda rpm_target_sector   ; split the flag from the sector count
+        and #$80
+        sta skip_out
+        lda rpm_target_sector
+        and #$7f
+        sta rpm_target_sector
         lda #0
         sta DRV_DONE
         sta phase_index
@@ -93,6 +102,13 @@ sample_done:
         lda candidate
         sta DRV_RESULT+26,x
         inc phase_index
+        lda phase_index
+        cmp #1
+        bne :+
+        lda skip_out
+        beq :+
+        inc phase_index
+:
         lda phase_index
         cmp #3
         beq restore

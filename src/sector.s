@@ -9,12 +9,13 @@
 ; files), reports DOS and job errors with their codes, and honours the drive
 ; selection keys at interactive points.
 .macpack longbranch
+.include "../inc/print.inc"
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, select_drive_key
-.import print_missing_drive, print_select_return, print_buffers_busy
+.import print_missing_drive, print_select_return, select_return_wait, print_buffers_busy
 .import tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_goto, vid_clrline
 .importzp vid_color
-.import drv_open15, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_status, drv_run
+.import drv_open15, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_status, drv_run, drv_run_exec
 .import iec_listen, iec_second, iec_out_eoi, iec_unlisten, iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_eoi
 .importzp drv_src, drv_len, drv_addr, job_res, drv_dev, run_src, run_len, run_addr, run_wait, run_nres, run_key
@@ -27,7 +28,7 @@
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
 .export disk_performance, performance_loop, performance_wait, performance_select_loop
-.export sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, sector_fetch
+.export sector_error, sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, sector_fetch
 .exportzp joberr
 .exportzp sector_state, track, sector
 .export disk_bam, bam_loop, bam_wait
@@ -39,10 +40,6 @@
 .exportzp align_done
 .export pl_ciatest, pl_ciatest_end
 
-.macro PRINT s
-        jsr vid_pstr
-        .asciiz s
-.endmacro
 
 ; Content rows 1-21 hold entries; row 22 holds the page prompt.
 DIR_LINES = 21
@@ -104,9 +101,15 @@ fast_quick: .res 1
 .segment "BSS"
 header: .res 2
 fast_command: .res 21
+scan_tbad: .res 1
+scan_ft: .res 1
+scan_fs: .res 1
+scan_fj: .res 1
+scan_row: .res 1
 bam_counts: .res 35
 align_counts: .res 35
 align_params: .res 4
+align_loaded: .res 1
 
 .segment "DATA"
 sector_data: .res 256
@@ -121,25 +124,10 @@ sector_viewer:
         jsr sel_present
         bne @present
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Sector Viewer"
-        jsr vid_nl
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        PRINT " Q exits."
-@missing:
-        jsr key_wait
-        jsr select_drive_key
+        PRINTLNC 1, "Sector Viewer"
+        jsr select_return_wait
         bcc :+
         jmp sector_viewer
-:
-        cmp #'Q'
-        beq :+
-        cmp #$03
-        bne @missing
 :
         rts
 @present:
@@ -154,10 +142,7 @@ sector_viewer:
 
 sector_draw:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Sector Viewer"
-        jsr vid_nl
+        PRINTLNC 1, "Sector Viewer"
         PRINT " Layout: "
         lda track_limit
         cmp #70
@@ -178,14 +163,9 @@ sector_draw:
         clc
         adc #1
         jsr vid_dec8
-        PRINT "/4"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " T/U track  S/A sector  R read"
-        jsr vid_nl
-        PRINT " N/P page   M layout   Q exit"
-        jsr vid_nl
+        PRINTLN "/4"
+        PRINTLNC 15, " T/U track  S/A sector  R read"
+        PRINTLN " N/P page  M layout  other key exits"
         lda state
         cmp #1
         bne :+
@@ -203,57 +183,11 @@ sector_draw:
         bne :+
         jmp @busy
 :
-        PRINT " Press R to read."
-        jsr vid_nl
         jmp sector_loop
-@job:  lda #2
-        sta vid_color
-        PRINT " Read failed: DOS job error $"
-        lda joberr
-        jsr vid_hex
-        jsr vid_nl
-        jmp sector_loop
-@comm: lda #2
-        sta vid_color
-        PRINT " IEC error during "
-        lda stage
-        cmp #1
-        bne :+
-        PRINT "open."
-        jmp @comm_detail
-:       cmp #2
-        bne :+
-        PRINT "disk initialization."
-        jmp @comm_detail
-:       cmp #3
-        bne :+
-        PRINT "job setup."
-        jmp @comm_detail
-:       cmp #4
-        bne :+
-        PRINT "disk read job."
-        jmp @comm_detail
-:       PRINT "data transfer."
-@comm_detail:
-        jsr vid_nl
-        jsr comm_fail
-        jmp sector_loop
-@dos:  lda #2
-        sta vid_color
-        PRINT " Disk initialization failed:"
-        jsr vid_nl
-        PRINT " "
-        jsr print_stat
-        jsr vid_nl
-        PRINT " Check disk and drive."
-        jsr vid_nl
-        jmp sector_loop
-@busy: lda #2
-        sta vid_color
-        PRINT " Drive buffers in use."
-        jsr vid_nl
-        PRINT " Close drive files before retrying."
-        jsr vid_nl
+@job:
+@comm:
+@dos:
+@busy:  jsr sector_error
         jmp sector_loop
 @data: lda page
         asl
@@ -288,10 +222,7 @@ sector_loop:
         bcc :+
         jmp sector_viewer
 :
-        cmp #'Q'
-        bne :+
-        rts
-:       cmp #'R'
+        cmp #'R'
         bne :+
         jsr sector_read
         jmp sector_draw
@@ -355,7 +286,7 @@ sector_loop:
         jmp sector_draw
 @mode:  cmp #'M'
         beq :+
-        jmp sector_loop
+        rts
 :
         lda track_limit
         cmp #35
@@ -557,12 +488,36 @@ sector_dos:
 
 ; Read the DOS-generated BASIC directory through channel 0, without issuing
 ; an explicit initialize command or drive-memory jobs.
+sector_error:
+        lda #2
+        sta vid_color
+        lda state
+        cmp #4
+        bne :+
+        PRINT " Disk initialization failed: "
+        jsr print_stat
+        jsr vid_nl
+        rts
+:
+        cmp #5
+        bne :+
+        jsr print_buffers_busy
+        jsr vid_nl
+        rts
+:
+        cmp #2
+        bne :+
+        PRINT " Read failed: job $"
+        lda joberr
+        jsr vid_hex
+        jsr vid_nl
+        rts
+:
+        jmp comm_fail
+
 disk_directory:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Directory"
-        jsr vid_nl
+        PRINTLNC 1, "Directory"
         lda #0
         sta dir_opened
         sta dir_eof
@@ -615,10 +570,7 @@ disk_directory:
 
 dir_page:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Directory"
-        jsr vid_nl
+        PRINTLNC 1, "Directory"
         lda #0
         sta dir_count
 @line:
@@ -681,7 +633,7 @@ dir_page:
         jcc @line
         jsr iec_untalk
         jcs dir_error
-        PRINT " N next page   Q exit"
+        PRINT " N next page; other key exits"
 directory_loop:
         jsr key_wait
         jsr select_drive_key
@@ -698,12 +650,8 @@ directory_loop:
         jcs dir_error
         jmp disk_directory
 :
-        cmp #'Q'
-        beq dir_exit
-        cmp #$03
-        beq dir_exit
         cmp #'N'
-        bne directory_loop
+        bne dir_exit
         jsr dir_talk
         jcs dir_error
         jmp dir_page
@@ -767,9 +715,7 @@ dir_close:
         rts
 
 dir_dos_error:
-        lda #2
-        sta vid_color
-        PRINT " Directory open failed: "
+        PRINTC 2, " Directory open failed: "
         jsr print_stat
         jsr vid_nl
         jsr dir_close
@@ -779,10 +725,7 @@ dir_error:
         jsr vid_nl
         lda dir_bad
         beq :+
-        lda #2
-        sta vid_color
-        PRINT " Invalid or truncated directory."
-        jsr vid_nl
+        PRINTLNC 2, " Invalid or truncated directory."
         jmp :++
 :
         jsr comm_fail
@@ -792,9 +735,7 @@ dir_error:
         jsr comm_fail
 
 dir_wait:
-        jsr print_select_return
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcc :+
         jmp disk_directory
 :
@@ -804,15 +745,12 @@ dir_wait:
 .segment "OVERLAY"
 disk_bam:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "BAM (1541/1571 Format)"
-        jsr vid_nl
+        PRINTLNC 1, "BAM (1541/1571 Format)"
         jsr sel_present
         jeq bam_wait
         jsr sector_init
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp bam_wait
 :
         lda #18
@@ -821,16 +759,13 @@ disk_bam:
         sta sector
         jsr sector_fetch
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp bam_wait
 :
         lda sector_data+2
         cmp #$41
         beq :+
-        lda #2
-        sta vid_color
-        PRINT " Unsupported BAM format."
-        jsr vid_nl
+        PRINTLNC 2, " Unsupported BAM format."
         jmp bam_wait
 :
         lda #0
@@ -848,12 +783,8 @@ disk_bam:
 
 bam_draw:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "BAM  . free  # used  ! count mismatch"
-        jsr vid_nl
-        PRINT " Tr Free  Sectors from 0"
-        jsr vid_nl
+        PRINTLNC 1, "BAM  . free  # used  ! count mismatch"
+        PRINTLN " Tr Free  Sectors from 0"
         lda bam_page
         asl
         asl
@@ -984,21 +915,13 @@ bam_draw:
         beq @footer
         jmp @track
 @footer:
-        lda #15
-        sta vid_color
-        PRINT " N/P page  A/B side  R reload  Q exit"
+        PRINTC 15, " N/P page  A/B side  other key exits"
 bam_loop:
         jsr key_wait
         jsr select_drive_key
         bcc :+
         jmp disk_bam
 :
-        cmp #'Q'
-        jeq @exit
-        cmp #$03
-        jeq @exit
-        cmp #'R'
-        beq @reload
         cmp #'A'
         beq @reload
         cmp #'B'
@@ -1012,7 +935,7 @@ bam_loop:
         jmp bam_draw
 @previous:
         cmp #'P'
-        bne bam_loop
+        bne @exit
         lda bam_page
         beq bam_loop
         dec bam_page
@@ -1025,24 +948,18 @@ bam_loop:
         lda bam_double
         bne :+
         jsr vid_nl
-        lda #2
-        sta vid_color
-        PRINT " Disk is not marked double-sided."
-        jsr vid_nl
+        PRINTLNC 2, " Disk is not marked double-sided."
         jmp bam_loop
 :
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Reading Side 2 BAM"
-        jsr vid_nl
+        PRINTLNC 1, "BAM Side 2"
         lda #53
         sta track
         lda #0
         sta sector
         jsr sector_fetch
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp bam_wait
 :
         lda #1
@@ -1052,39 +969,8 @@ bam_loop:
         jmp bam_draw
 @exit:  rts
 
-bam_error:
-        lda #2
-        sta vid_color
-        lda state
-        cmp #4
-        bne :+
-        PRINT " Disk initialization failed: "
-        jsr print_stat
-        jsr vid_nl
-        PRINT " Check disk and drive; retry."
-        jsr vid_nl
-        rts
-:
-        cmp #5
-        bne :+
-        jsr print_buffers_busy
-        jsr vid_nl
-        rts
-:
-        cmp #2
-        bne :+
-        PRINT " BAM read failed: job $"
-        lda joberr
-        jsr vid_hex
-        jsr vid_nl
-        rts
-:
-        jmp comm_fail
-
 bam_wait:
-        jsr print_select_return
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcs @retry
         rts
 @retry: jmp disk_bam
@@ -1111,35 +997,19 @@ fast_name_draw:
         jsr fast_title
         jsr sel_present
         bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        PRINT " STOP exits."
-@missing:
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcs fast_start
-        cmp #$03
-        bne @missing
         rts
 :
-        lda #2
-        sta vid_color
-        PRINT " All data on disk will be erased."
-        jsr vid_nl
+        PRINTLNC 2, " All data on disk will be erased."
         lda fast_quick
         beq :+
-        PRINT " Disk must already be formatted."
-        jsr vid_nl
+        PRINTLN " Disk must already be formatted."
         jmp @mode
 :
-        PRINT " DOS uses current drive mode."
-        jsr vid_nl
+        PRINTLN " DOS uses current drive mode."
 @mode:
-        lda #15
-        sta vid_color
-        PRINT " Name (1-16): "
+        PRINTC 15, " Name (1-16): "
         ldx #0
 @name: cpx fast_name_len
         beq :+
@@ -1149,10 +1019,8 @@ fast_name_draw:
         bne @name
 :
         jsr vid_nl
-        PRINT " RETURN accepts; DEL edits; STOP exits."
-        jsr vid_nl
-        PRINT " F3 then 8/9/0/1 types that digit."
-        jsr vid_nl
+        PRINTLN " RETURN accepts; DEL edits; STOP exits"
+        PRINTLN " F3 then 8/9/0/1 types that digit."
 fast_name_loop:
         jsr fast_key
         jcs fast_start
@@ -1192,13 +1060,8 @@ fast_id_draw:
         lda #1
         sta vid_color
         jsr fast_title
-        lda #2
-        sta vid_color
-        PRINT " All data on disk will be erased."
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Name: "
+        PRINTLNC 2, " All data on disk will be erased."
+        PRINTC 15, " Name: "
         ldx #0
 @name: cpx fast_name_len
         beq :+
@@ -1218,10 +1081,8 @@ fast_id_draw:
         bne @id
 :
         jsr vid_nl
-        PRINT " RETURN accepts; DEL edits; STOP exits."
-        jsr vid_nl
-        PRINT " F3 then 8/9/0/1 types that digit."
-        jsr vid_nl
+        PRINTLN " RETURN accepts; DEL edits; STOP exits"
+        PRINTLN " F3 then 8/9/0/1 types that digit."
 fast_id_loop:
         jsr fast_key
         jcs fast_start
@@ -1257,20 +1118,13 @@ fast_id_loop:
         sta fast_command+4,x
 fast_quick_accept:
         jsr vid_nl
-        lda #2
-        sta vid_color
-        PRINT " Format selected disk? Y/N"
-        jsr vid_nl
+        PRINTLNC 2, " Format this disk? Y; other key exits"
 fast_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs fast_start
-        cmp #'N'
-        jeq fast_exit
-        cmp #$03
-        jeq fast_exit
         cmp #'Y'
-        bne fast_confirm
+        jne fast_exit
         jsr sector_check_buffers
         bcc @ready
         lda state
@@ -1298,10 +1152,7 @@ fast_confirm:
         sta drv_len+1
         jsr drv_command
         bcs @comm
-        lda #15
-        sta vid_color
-        PRINT " Formatting; please wait."
-        jsr vid_nl
+        PRINTLNC 15, " Formatting; please wait."
         lda #120
         jsr drv_wait_status
         bcs @comm
@@ -1312,25 +1163,17 @@ fast_confirm:
         lda drv_stat+1
         cmp #'0'
         bne @dos_error
-        lda #1
-        sta vid_color
-        PRINT " DOS status: "
+        PRINTC 1, " DOS status: "
         jmp @status
 @dos_error:
-        lda #2
-        sta vid_color
-        PRINT " Format failed: "
+        PRINTC 2, " Format failed: "
 @status:
         jsr print_stat
         jsr vid_nl
         jmp fast_wait
 @comm:  jsr comm_fail
 fast_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         jcs fast_start
 fast_exit: rts
 
@@ -1385,26 +1228,16 @@ fast_valid_char:
 
 alignment_check:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Alignment Check"
-        jsr vid_nl
+        PRINTLNC 1, "Alignment Check"
         jsr sel_present
-        bne :+
-        jsr align_msgs
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp alignment_wait
-:
+        jeq alignment_wait
         jsr alignment_grid
         jsr align_msgs
-        PRINT " Reading reference disk..."
+        PRINT " Reading disk"
         jsr sector_init
         bcc :+
         jsr align_msgs
-        jsr bam_error
+        jsr sector_error
         jmp alignment_wait
 :
         lda #18
@@ -1414,17 +1247,14 @@ alignment_check:
         jsr sector_fetch
         bcc :+
         jsr align_msgs
-        jsr bam_error
+        jsr sector_error
         jmp alignment_wait
 :
         lda sector_data+2
         cmp #$41
         beq :+
         jsr align_msgs
-        lda #2
-        sta vid_color
-        PRINT " Unsupported disk format."
-        jsr vid_nl
+        PRINTLNC 2, " Unsupported disk format."
         jmp alignment_wait
 :
         lda sector_data+$a3
@@ -1432,6 +1262,7 @@ alignment_check:
         lda sector_data+$a2
         sta align_params+3
         lda #0
+        sta align_loaded
         sta align_done
         sta run_key
         sta testkey
@@ -1439,7 +1270,7 @@ alignment_check:
         jsr key_any             ; ignore the key that started the test
         bne @release
         jsr align_msgs
-        PRINT " Any key stops."
+        PRINT " Any key stops"
         lda #1
         sta track
 alignment_table_next:
@@ -1449,6 +1280,7 @@ alignment_table_next:
         jsr align_mark
         jsr align_dots
         jsr sector_count
+        ora #$80                ; flag: the table does not need the outward sample
         sta align_params
         lda #0
         sta sector
@@ -1496,20 +1328,26 @@ alignment_table_next:
         sta run_len
         lda #>(align_payload_end-align_payload)
         sta run_len+1
-        lda #<$0300
+        lda #<$0400
         sta run_addr
-        lda #>$0300
+        lda #>$0400
         sta run_addr+1
-        lda #8
+        lda #6
         sta run_wait
         lda #29
         sta run_nres
+        lda align_loaded        ; DOS jobs leave $0400 alone: upload only once
+        bne @again
         jsr drv_run
-        bcc :+
+        bcs @ran
+        lda #1
+        sta align_loaded
+        bne @ran                ; (carry is still clear)
+@again: jsr drv_run_exec
+@ran:   bcc :+
         jsr align_msgs
         jsr comm_fail
-        PRINT " Head state unknown; power-cycle drive."
-        jsr vid_nl
+        PRINTLN " Head state unknown; power-cycle drive."
         jmp alignment_wait
 :
         ldx align_done
@@ -1741,17 +1579,11 @@ alignment_sectors:
         jsr sel_present
         jeq alignment_check
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Reference Disk Check"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Initializing disk..."
-        jsr vid_nl
+        PRINTLNC 1, "Reference Disk Check"
+        PRINTLNC 15, " Initializing disk"
         jsr sector_init
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp alignment_wait
 :
         lda #0
@@ -1764,12 +1596,9 @@ align_track:
         sta sector
         sta align_pass
         sta align_track_bad
-        lda #15
-        sta vid_color
-        PRINT " Track "
+        PRINTC 15, " Track "
         lda track
         jsr vid_dec8
-        PRINT " ..."
         jsr vid_nl
 alignment_job:
         jsr sector_job
@@ -1791,10 +1620,8 @@ alignment_job:
 :       jsr key_get
 @key:   jsr select_drive_key
         jcs alignment_check
-        cmp #'Q'
-        beq @cancel
-        cmp #$03
-        beq @cancel
+        cmp #0
+        bne @cancel
         inc sector
         jsr sector_count
         cmp sector
@@ -1819,32 +1646,21 @@ alignment_job:
         jmp alignment_results
 @cancel:
         jsr vid_nl
-        lda #7
-        sta vid_color
-        PRINT " Check cancelled; no result."
-        jsr vid_nl
+        PRINTLNC 7, " Check cancelled; no result."
         jmp alignment_wait
 
 alignment_results:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Reference Disk Read Results"
-        jsr vid_nl
+        PRINTLNC 1, "Reference Disk Read Results"
         lda align_bad
         beq :+
-        lda #2
-        sta vid_color
-        PRINT " Errors: alignment or media/drive fault."
+        PRINTC 2, " Errors: alignment or media/drive fault."
         jmp :++
 :
-        lda #15
-        sta vid_color
-        PRINT " No read errors; alignment not proven."
+        PRINTC 15, " No read errors; alignment not proven."
 :
         jsr vid_nl
-        PRINT " Tr Failed read jobs (two passes)"
-        jsr vid_nl
+        PRINTLN " Tr Failed read jobs (two passes)"
         lda align_page
         asl
         asl
@@ -1875,16 +1691,10 @@ alignment_results:
         dec rows
         bne @line
 @footer:
-        PRINT " N/P page  R restart  Q exit"
+        PRINT " N/P page; other key exits"
 @key:   jsr key_wait
         jsr select_drive_key
         jcs alignment_check
-        cmp #'Q'
-        beq align_exit
-        cmp #$03
-        beq align_exit
-        cmp #'R'
-        jeq alignment_check
         cmp #'N'
         bne @previous
         lda align_page
@@ -1894,60 +1704,28 @@ alignment_results:
         jmp alignment_results
 @previous:
         cmp #'P'
-        bne @key
+        bne align_exit
         lda align_page
         beq @key
         dec align_page
         jmp alignment_results
 alignment_wait:
-        lda #15
-        sta vid_color
-        PRINT " R restart; Q exits."
-@wait:  jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         jcs alignment_check
-        cmp #'R'
-        jeq alignment_check
-        cmp #'Q'
-        beq align_exit
-        cmp #$03
-        bne @wait
 align_exit:
         rts
 
 alignment_half:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Half-Track Header Comparison"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Use a known accurately aligned disk."
-        jsr vid_nl
-        PRINT " A/B/C test tracks 2/18/34."
-        jsr vid_nl
-        PRINT " Header reads at center and +/- half."
-        jsr vid_nl
-        PRINT " Counts are observations, not offset."
-        jsr vid_nl
-        PRINT " Takes about 10s; Q exits between tests."
-        jsr vid_nl
-        jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-:
+        PRINTLNC 1, "Half-Track Header Comparison"
+        PRINTLNC 15, " Use a known accurately aligned disk."
+        PRINTLN " Counts are observations, not offsets."
+        PRINTLN " A/B/C test track 2/18/34 (about 10 s);"
+        PRINTLN " other key exits"
 alignment_half_keys:
         jsr key_wait
         jsr select_drive_key
         jcs alignment_half
-        cmp #'Q'
-        jeq align_exit
-        cmp #$03
-        jeq align_exit
         cmp #'A'
         bne :+
         lda #2
@@ -1957,24 +1735,18 @@ alignment_half_keys:
         lda #18
         bne @chosen
 :       cmp #'C'
-        bne alignment_half_keys
+        jne align_exit
         lda #34
 @chosen:
         sta align_target
         jsr sel_present
         beq alignment_half_keys
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Half-Track Header Comparison"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Initializing reference disk..."
-        jsr vid_nl
+        PRINTLNC 1, "Half-Track Header Comparison"
+        PRINTLNC 15, " Initializing disk"
         jsr sector_init
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp alignment_half_wait
 :
         lda #18
@@ -1983,16 +1755,13 @@ alignment_half_keys:
         sta sector
         jsr sector_fetch
         bcc :+
-        jsr bam_error
+        jsr sector_error
         jmp alignment_half_wait
 :
         lda sector_data+2
         cmp #$41
         beq :+
-        lda #2
-        sta vid_color
-        PRINT " Unsupported reference disk format."
-        jsr vid_nl
+        PRINTLNC 2, " Unsupported reference disk format."
         jmp alignment_half_wait
 :
         lda sector_data+$a3
@@ -2011,9 +1780,7 @@ alignment_half_keys:
         lda state
         cmp #2
         bne @seek_comm
-        lda #2
-        sta vid_color
-        PRINT " Reference track read failed: job $"
+        PRINTC 2, " Reference track read failed: job $"
         lda joberr
         jsr vid_hex
         jsr vid_nl
@@ -2039,8 +1806,7 @@ alignment_half_keys:
         jsr comm_fail
         jmp alignment_half_wait
 :
-        PRINT " Sampling; do not address drive."
-        jsr vid_nl
+        PRINTLN " Sampling; do not address drive."
         lda #<align_payload
         sta run_src
         lda #>align_payload
@@ -2049,9 +1815,9 @@ alignment_half_keys:
         sta run_len
         lda #>(align_payload_end-align_payload)
         sta run_len+1
-        lda #<$0300
+        lda #<$0400
         sta run_addr
-        lda #>$0300
+        lda #>$0400
         sta run_addr+1
         lda #40
         sta run_wait
@@ -2060,18 +1826,14 @@ alignment_half_keys:
         jsr drv_run
         bcc :+
         jsr comm_fail
-        lda #2
-        sta vid_color
-        PRINT " Head state unknown; power-cycle drive."
-        jsr vid_nl
+        PRINTLNC 2, " Head state unknown; power-cycle drive."
         jmp alignment_half_wait
 :
         PRINT " Track "
         lda align_target
         jsr vid_dec8
         jsr vid_nl
-        PRINT " Valid headers / attempted syncs:"
-        jsr vid_nl
+        PRINTLN " Valid headers / attempted syncs:"
         PRINT " Center "
         lda drv_buf+17
         jsr vid_dec8
@@ -2102,24 +1864,10 @@ alignment_half_keys:
         lda drv_buf+22
         jsr vid_hex
         jsr vid_nl
-        PRINT " Timeout: 00 none, 01 sync, 02 byte."
-        jsr vid_nl
-        PRINT " Readability is not calibrated offset."
-        jsr vid_nl
+        PRINTLN " Timeout: 00 none, 01 sync, 02 byte."
 alignment_half_wait:
-        lda #15
-        sta vid_color
-        PRINT " R returns; Q exits."
-@wait:
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         jcs alignment_half
-        cmp #'R'
-        jeq alignment_half
-        cmp #'Q'
-        jeq align_exit
-        cmp #$03
-        bne @wait
         rts
 
 ; A = valid headers, X = candidate count with bit 7 marking timeout.
@@ -2275,42 +2023,21 @@ dir_tens_hi: .byte >10000, >1000, >100, >10, >1
 ; Read each formatted sector into buffer 0, write it back, then verify it.
 slow_format:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Slow Format"
-        jsr vid_nl
+        PRINTLNC 1, "Slow Format"
         jsr sel_present
-        bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
-        jmp format_wait
-:
-        lda #2
-        sta vid_color
-        PRINT " All data on this disk will be erased."
-        jsr vid_nl
-        PRINT " Both sides may be erased."
-        jsr vid_nl
-        PRINT " Disk name: DIAGNOSTIC  ID: DI"
-        jsr vid_nl
-        PRINT " DOS formats in its current mode."
-        jsr vid_nl
-        PRINT " Verify only: A=1-35, B=1-70."
-        jsr vid_nl
-        PRINT " B requires 1571 in 1571 mode."
-        jsr vid_nl
+        jeq format_wait
+        PRINTLNC 2, " All data on this disk will be erased."
+        PRINTLN " Both sides may be erased."
+        PRINTLNC 15, " DOS format, name DIAGNOSTIC, ID DI."
+        PRINTLN " A/B verifies 35/70 tracks (B: 1571)."
         lda #35
         sta track_limit
 format_choice:
-        lda #15
-        sta vid_color
         PRINT " Verify tracks 1-"
         lda track_limit
         jsr vid_dec8
-        PRINT ". Y formats; N/STOP cancels."
-        jsr vid_nl
+        PRINTLN ". Y formats; other"
+        PRINTLN " key exits"
 format_confirm:
         jsr key_wait
         jsr select_drive_key
@@ -2319,17 +2046,13 @@ format_confirm:
 :
         cmp #'Y'
         beq format_begin
-        cmp #'N'
-        beq format_cancel_before
-        cmp #$03
-        beq format_cancel_before
         cmp #'A'
         bne :+
         lda #35
         sta track_limit
         jmp format_choice
 :       cmp #'B'
-        bne format_confirm
+        bne format_cancel_before
         lda #70
         sta track_limit
         jmp format_choice
@@ -2337,10 +2060,6 @@ format_cancel_before:
         rts
 
 format_begin:
-        lda #15
-        sta vid_color
-        PRINT " Checking drive buffers..."
-        jsr vid_nl
         jsr sector_check_buffers
         bcc @buffers_free
         lda state
@@ -2354,10 +2073,8 @@ format_begin:
         jsr vid_nl
         jmp format_wait
 @buffers_free:
-        PRINT " Formatting; do not remove disk."
-        jsr vid_nl
-        PRINT " Q/STOP cancels verification later."
-        jsr vid_nl
+        PRINTLN " Formatting; do not remove disk."
+        PRINTLN " Any key stops verification."
         lda #<format_command
         sta drv_src
         lda #>format_command
@@ -2392,9 +2109,7 @@ format_begin:
         sta sector
 
 format_track:
-        lda #15
-        sta vid_color
-        PRINT " Track "
+        PRINTC 15, " Track "
         lda track
         jsr vid_dec8
         jsr vid_nl
@@ -2423,10 +2138,8 @@ format_sector:
         stx testkey
         jmp @key
 :       jsr key_get
-@key:   cmp #'Q'
-        beq format_cancel_after
-        cmp #$03
-        beq format_cancel_after
+@key:   cmp #0
+        bne format_cancel_after
         inc sector
         jsr sector_count
         cmp sector
@@ -2438,19 +2151,13 @@ format_sector:
         cmp track_limit
         bcc format_track
         beq format_track
-        lda #5
-        sta vid_color
-        PRINT " Tracks 1-"
+        PRINTC 5, " Tracks 1-"
         lda track_limit
         jsr vid_dec8
-        PRINT " verified."
-        jsr vid_nl
+        PRINTLN " verified."
         jmp format_wait
 format_cancel_after:
-        lda #7
-        sta vid_color
-        PRINT " Verification cancelled; disk formatted."
-        jsr vid_nl
+        PRINTLNC 7, " Verification cancelled; disk formatted."
         jmp format_wait
 format_error:
         lda state
@@ -2458,9 +2165,7 @@ format_error:
         bne :+
         jmp format_comm
 :
-        lda #2
-        sta vid_color
-        PRINT " T"
+        PRINTC 2, " T"
         lda track
         jsr vid_dec8
         PRINT " S"
@@ -2483,20 +2188,14 @@ format_error:
         jsr vid_nl
         jmp format_wait
 format_dos_error:
-        lda #2
-        sta vid_color
-        PRINT " Format failed: "
+        PRINTC 2, " Format failed: "
         jsr print_stat
         jsr vid_nl
         jmp format_wait
 format_comm:
         jsr comm_fail
 format_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcc :+
         jmp slow_format
 :
@@ -2508,46 +2207,25 @@ format_command_end:
 ; DOS validate rebuilds allocation information and can remove unclosed files.
 disk_validate:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Validate Disk"
-        jsr vid_nl
+        PRINTLNC 1, "Validate Disk"
         jsr sel_present
         bne @warning
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
         jmp validate_wait
 @warning:
-        lda #2
-        sta vid_color
-        PRINT " Validate changes the disk."
-        jsr vid_nl
-        PRINT " Unclosed files may be removed."
-        jsr vid_nl
-        PRINT " Close all drive files first."
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " Y validates; N/STOP cancels."
-        jsr vid_nl
+        PRINTLNC 2, " Validate changes the disk."
+        PRINTLN " Unclosed files may be removed."
+        PRINTLN " Close all drive files first."
+        PRINTLNC 15, " Y validates; other key exits"
 validate_confirm:
         jsr key_wait
         jsr select_drive_key
         bcc :+
         jmp disk_validate
 :
-        cmp #'N'
-        bne :+
-        rts
-:
-        cmp #$03
-        bne :+
-        rts
-:
         cmp #'Y'
-        bne validate_confirm
+        beq :+
+        rts
+:
         jsr sector_check_buffers
         bcc @send
         lda state
@@ -2572,20 +2250,14 @@ validate_confirm:
         jsr drv_wait_status
         bcs @comm
         jsr cache_status
-        lda #1
-        sta vid_color
-        PRINT " DOS status: "
+        PRINTC 1, " DOS status: "
         jsr print_stat
         jsr vid_nl
         jmp validate_wait
 @comm:  jsr comm_fail
         jmp validate_wait
 validate_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcc :+
         jmp disk_validate
 :
@@ -2598,50 +2270,16 @@ validate_command_end:
 ; IEC data throughput: sector contents remain in the drive buffer.
 disk_performance:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Timed Disk Read"
-        jsr vid_nl
+        PRINTLNC 1, "Timed Disk Read"
         jsr sel_present
         bne @present
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
         jmp performance_wait
 @present:
-        lda #15
-        sta vid_color
-        PRINT " Track 18, sectors 0-18."
-        jsr vid_nl
-        PRINT " DOS reads only; not RPM or IEC speed."
-        jsr vid_nl
-        PRINT " Q/STOP cancels between sectors."
-        jsr vid_nl
-        PRINT " Initializing disk..."
-        jsr vid_nl
+        PRINTLNC 15, " Track 18 sectors 0-18, DOS reads only"
+        PRINTLN " (not RPM or IEC speed). Any key stops"
         jsr sector_init
         bcc @ready
-        lda state
-        cmp #4
-        bne :+
-        lda #2
-        sta vid_color
-        PRINT " Disk initialization failed: "
-        jsr print_stat
-        jsr vid_nl
-        PRINT " Check disk and drive; retry."
-        jsr vid_nl
-        jmp performance_wait
-:
-        cmp #5
-        bne @comm
-        lda #2
-        sta vid_color
-        jsr print_buffers_busy
-        jsr vid_nl
-        jmp performance_wait
-@comm:  jsr comm_fail
+        jsr sector_error
         jmp performance_wait
 @ready:
         lda #18
@@ -2664,9 +2302,7 @@ performance_loop:
         lda state
         cmp #3
         beq @communication
-        lda #2
-        sta vid_color
-        PRINT " Read failed at sector "
+        PRINTC 2, " Read failed at sector "
         lda sector
         jsr vid_dec8
         PRINT ": job $"
@@ -2685,27 +2321,16 @@ performance_loop:
         stx testkey
         jmp @key
 :       jsr key_get
-@key:   cmp #'Q'
-        beq @cancel
-        cmp #$03
-        beq @cancel
+@key:   cmp #0
+        bne @cancel
         lda sector
         cmp #19
         bne performance_loop
-        lda #5
-        sta vid_color
-        PRINT " Read complete."
-        jsr vid_nl
         jmp @summary
 @cancel:
-        lda #7
-        sta vid_color
-        PRINT " Read cancelled."
-        jsr vid_nl
+        PRINTLNC 7, " Read cancelled."
 @summary:
-        lda #15
-        sta vid_color
-        PRINT " Sectors read: "
+        PRINTC 15, " Sectors read: "
         lda sector
         jsr vid_dec8
         jsr vid_nl
@@ -2725,25 +2350,15 @@ performance_loop:
         jsr vid_putc
         jsr vid_nl
 performance_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcc :+
         jmp performance_selected
 :
         rts
 performance_selected:
         jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Timed Disk Read"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " T runs test; other key exits."
-        jsr vid_nl
+        PRINTLNC 1, "Timed Disk Read"
+        PRINTLNC 15, " T runs test; other key exits"
 performance_select_loop:
         jsr key_wait
         jsr select_drive_key
@@ -2753,7 +2368,9 @@ performance_select_loop:
         jmp disk_performance
 @exit:  rts
 
-; Read every sector without writing to disk. STOP/Q is checked between jobs.
+; Read every sector without writing to disk; any key stops. One cell per track,
+; like the alignment table: the track number, then OK or the bad-sector count.
+.segment "OVERLAY"
 disk_scan:
         lda #35
         sta track_limit
@@ -2762,162 +2379,117 @@ disk_scan_1571:
         lda #70
         sta track_limit
 scan_setup:
-        jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Disk Error Scan"
-        jsr vid_nl
-        lda track_limit
-        cmp #70
-        bne :+
-        PRINT " 1571 two-sided: requires 1571 mode"
-        jmp :++
-:       PRINT " 1541 single-sided"
-:
-        jsr vid_nl
+        jsr scan_title
         jsr sel_present
         bne :+
-        lda #2
-        sta vid_color
-        jsr print_missing_drive
-        jsr vid_nl
         jmp scan_wait
-:       lda #15
-        sta vid_color
-        PRINT " Q/STOP cancels between sectors."
-        jsr vid_nl
-        PRINT " Initializing disk"
+:       jsr scan_grid
+        jsr align_msgs
+        PRINTC 15, " Any key stops"
+        jsr align_dots          ; progress dots go on row 22, not under the message
         jsr sector_init
         bcs :+
         jmp scan_start
 :
-        jsr vid_nl
-        lda state
-        cmp #4
-        bne :+
-        lda #2
-        sta vid_color
-        PRINT " Disk initialization failed: "
-        jsr vid_nl
-        jsr print_stat
-        jsr vid_nl
-        PRINT " Check disk and drive; retry."
-        jsr vid_nl
-        jmp scan_wait
-:       cmp #5
-        bne :+
-        lda #2
-        sta vid_color
-        PRINT " Drive buffers in use."
-        jsr vid_nl
-        PRINT " Close drive files before retrying."
-        jsr vid_nl
-        jmp scan_wait
-:       jsr comm_fail
+        jsr scan_title          ; start again on a clean page, then the reason
+        jsr sector_error
         jmp scan_wait
 
 scan_start:
-        jsr vid_nl
         lda #0
         sta badlo
         sta badhi
+        sta scan_fj
         sta sector
         lda #1
         sta track
 scan_track:
-        lda #15
-        sta vid_color
-        PRINT " Track "
-        lda track
-        jsr vid_dec8
-        PRINT " "
+        jsr scan_mark
+        jsr align_dots          ; progress dots go on row 22, not into the table
+        lda #0
+        sta scan_tbad
 scan_sector:
         jsr sector_job
         bcc @next
         lda state
         cmp #3
         bne @bad
-        jsr vid_nl
+        jsr align_msgs
         jsr comm_fail
         jmp scan_wait
-@bad:  inc badlo
+@bad:   inc badlo
         bne :+
         inc badhi
-:       jsr vid_nl
-        lda #2
-        sta vid_color
-        PRINT " T"
-        lda track
-        jsr vid_dec8
-        PRINT " S"
+:       inc scan_tbad
+        lda scan_fj
+        bne @next
+        lda track               ; remember the first bad sector
+        sta scan_ft
         lda sector
-        jsr vid_dec8
-        PRINT " job $"
+        sta scan_fs
         lda joberr
-        jsr vid_hex
-        jsr vid_nl
-        lda #15
-        sta vid_color
-@next: lda testkey
+        sta scan_fj
+@next:  lda testkey
         beq :+
         ldx #0
         stx testkey
         jmp @key
 :       jsr key_get
-@key:   cmp #'Q'
-        beq scan_cancel
-        cmp #$03
-        beq scan_cancel
+@key:   cmp #0
+        bne scan_cancel
         inc sector
         jsr sector_count
         cmp sector
         bne scan_sector
-        jsr vid_nl
         lda #0
         sta sector
+        jsr scan_cell
+        jsr align_dots
         inc track
         lda track
         cmp track_limit
-        bcc :+
-        bne :++
-:       jmp scan_track
-:
-        lda #5
-        sta vid_color
-        lda badlo
-        ora badhi
-        beq :+
-        lda #2
-        sta vid_color
-:       PRINT " Scan complete. Bad sectors: $"
-        lda badhi
-        jsr vid_hex
-        lda badlo
-        jsr vid_hex
-        jsr vid_nl
-        jmp scan_wait
+        bcc scan_track
+        beq scan_track
+        lda #0                  ; finished
+        beq scan_report
 scan_cancel:
-        jsr vid_nl
-        PRINT " Scan cancelled."
-        jsr vid_nl
+        lda #1
+scan_report:
+        pha
+        jsr align_msgs
+        pla
+        beq :+
+        PRINTC 7, " Stopped."
+        jmp @count
+:       PRINTC 15, " Done."
+@count: lda badlo
+        ora badhi
+        bne :+
+        PRINTC 5, " No bad sectors."
+        jmp @end
+:       PRINTC 2, " Bad: "
+        lda badlo
+        sta dir_value
+        lda badhi
+        sta dir_value+1
+        jsr dir_decimal
+        PRINT " first T"
+        lda scan_ft
+        jsr vid_dec8
+        PRINT " S"
+        lda scan_fs
+        jsr vid_dec8
+        PRINT " job $"
+        lda scan_fj
+        jsr vid_hex
+@end:   jsr vid_nl
 scan_wait:
-        lda #15
-        sta vid_color
-        PRINT " Press any key."
-        jsr key_wait
-        jsr select_drive_key
+        jsr select_return_wait
         bcs scan_selected
         rts
 scan_selected:
-        jsr draw_screen
-        lda #1
-        sta vid_color
-        PRINT "Disk Error Scan"
-        jsr vid_nl
-        lda #15
-        sta vid_color
-        PRINT " R scans; other key exits."
-        jsr vid_nl
+        jsr scan_title
+        PRINTLNC 15, " R scans; other key exits"
         jsr key_wait
         jsr select_drive_key
         bcs scan_selected
@@ -2926,3 +2498,109 @@ scan_selected:
         jmp scan_setup
 :
         rts
+
+scan_title:
+        jsr draw_screen
+        PRINTC 1, "Disk Error Scan - "
+        lda track_limit
+        cmp #70
+        bne :+
+        PRINT "1571 two-sided"
+        jmp :++
+:       PRINT "1541 single-sided"
+:       jmp vid_nl
+
+; Column headers and a placeholder cell for every track.
+scan_grid:
+        lda #15
+        sta vid_color
+        ldx #0
+@head:  stx align_scratch
+        jsr scan_column
+        ldx #1
+        jsr vid_goto
+        PRINT "Tr Result"
+        ldx align_scratch
+        inx
+        cpx #2
+        bcc @head
+        lda track_limit
+        cmp #70
+        bne @headed
+        cpx #4
+        bne @head
+@headed:
+        lda #1
+        sta track
+@cell:  jsr scan_place
+        lda #11
+        sta vid_color
+        lda track
+        jsr print_pad2
+        PRINT " --"
+        inc track
+        lda track
+        cmp track_limit
+        bcc @cell
+        beq @cell
+        rts
+
+; Highlight the track now being read.
+scan_mark:
+        lda track
+        jsr scan_place
+        lda #7
+        sta vid_color
+        lda track
+        jmp print_pad2
+
+; Result for the track just read: OK in green, or its bad-sector count in red.
+scan_cell:
+        lda track
+        jsr scan_place
+        lda #15
+        sta vid_color
+        lda track
+        jsr print_pad2
+        lda #' '
+        jsr vid_putc
+        lda scan_tbad
+        bne :+
+        PRINTC 5, "OK"
+        rts
+:       pha
+        lda #2
+        sta vid_color
+        pla
+        jmp print_pad2
+
+; A = track: put the cursor at its cell. Columns hold 18 tracks each.
+scan_place:
+        sec
+        sbc #1
+        ldx #0
+:       cmp #18
+        bcc @row
+        sbc #18
+        inx
+        bne :-
+@row:   clc
+        adc #2
+        sta scan_row
+        jsr scan_column
+        ldx scan_row
+        jmp vid_goto
+
+; X = column 0-3: A = its screen column (two columns for 35 tracks, four for 70).
+scan_column:
+        lda track_limit
+        cmp #70
+        beq @four
+        lda scan_cols2,x
+        rts
+@four:  lda scan_cols4,x
+        rts
+scan_cols2: .byte 0, 20
+scan_cols4: .byte 0, 10, 20, 30
+
+.segment "CODE"

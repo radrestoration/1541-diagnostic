@@ -93,7 +93,6 @@ def run(present=True, allocated=0, status=b'00, OK,00,00\0',
 m, jobs, calls, rows = run()
 assert calls == ['open', 'allocation', 'initialize']
 assert jobs == [(18, sector) for sector in range(19)]
-assert any('Read complete' in row for row in rows), rows
 assert any('Sectors read: 19' in row for row in rows), rows
 assert any('Elapsed (mm:ss.t): 01:23.4' in row for row in rows), rows
 m.m[labels['found']] = 3

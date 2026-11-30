@@ -119,33 +119,35 @@ def main():
         assert all(value >= 14 for value in result["align_center"]), result
         print("PASS alignment table: all 35 tracks read and centered", flush=True)
 
-        speed_reads = {"ev_count": 1, "ev_rpm_lo": 200, "ev_rpm_hi": 200, "first_hdr": 2,
+        speed_reads = {"ev_count": 1, "ev_rpm_lo": 32, "ev_rpm_hi": 32,
                        "sector_state": 1, "sector_data": 256, "n_rel": 1, "tot_valid": 2,
-                       "tot_sync": 2, "sp_track": 1}
+                       "tot_sync": 2}
+        run_a_while = [("S", "drv_run_exec")] + [(None, "drv_run_exec")] * 5 + [(" ", "speed_keys")]
         for rpm in (30000, 27000, 31400):
             result = execute(tmp, "speed-%d" % rpm,
-                             [("S", "speed_keys"), ("Q", "menu_wait"), ("V", "sector_loop"),
-                              ("R", "sector_loop")],
+                             run_a_while + [("Q", "menu_wait"), ("V", "sector_loop"),
+                                            ("R", "sector_loop")],
                              speed_reads, image, timeout=300, extra=("-drive8rpm", str(rpm)))
             count = result["ev_count"][0]
             readings = [result["ev_rpm_hi"][i] << 8 | result["ev_rpm_lo"][i] for i in range(count)]
             target = rpm // 10
-            assert count >= 100, (rpm, count)
+            assert count >= 20, (rpm, count)
             assert all(abs(value - target) <= 10 for value in readings), (rpm, readings)
-            assert result["n_rel"][0] > 90 and result["sp_track"][0] == 18, result
+            assert result["n_rel"][0] == 10, result
             # DOS is intact afterwards: a normal sector read still matches the image.
             assert result["sector_state"] == b"\1", result
             assert result["sector_data"] == image.read_bytes()[91392:91392 + 256]
-            print("PASS speed test at %.1f RPM: %d revolutions, min %.1f max %.1f" % (
+            print("PASS speed test at %.1f RPM: %d readings, min %.1f max %.1f" % (
                 target / 10, count, min(readings) / 10, max(readings) / 10), flush=True)
             assert digest(image) == original
 
-        result = execute(tmp, "speed-no-disk", [("S", "speed_keys")],
+        result = execute(tmp, "speed-no-disk",
+                         [("S", "drv_run_exec")] + [(None, "drv_run_exec")] * 2 + [(" ", "speed_keys")],
                          {"ev_count": 1, "burst_no": 1, "tot_valid": 2, "tot_sync": 2}, None,
                          timeout=300)
-        assert result["ev_count"] == b"\0" and result["burst_no"] == b"\6", result
+        assert result["ev_count"] == b"\0" and result["burst_no"][0] >= 3, result
         assert result["tot_valid"] == b"\0\0" and result["tot_sync"] != b"\0\0", result
-        print("PASS speed test without a disk: patient, no revolutions, no sync reported", flush=True)
+        print("PASS speed test without a disk: keeps trying, no revolutions, no sync reported", flush=True)
 
         result = execute(tmp, "manual",
                          [("H", "head_loop"), ("M", "manual_prompt"), ("S", "manual_loop"),

@@ -2,6 +2,7 @@
 ; against the stop with a payload, then has DOS recalibrate the head.
 .macpack longbranch
 .include "../inc/drive.inc"
+.include "../inc/print.inc"
 .import comm_fail, print_buffers_busy
 .import print_job_media_hint, sector_check_buffers
 .import vid_pstr, vid_nl, vid_hex
@@ -10,20 +11,13 @@
 .importzp run_src, run_len, run_addr, run_wait, run_nres
 .export reverse_knock, reverse_done
 
-.macro PRINT s
-        jsr vid_pstr
-        .asciiz s
-.endmacro
 
 .segment "DATA"
 saved_parameters: .res 16
 
 .segment "FILEOVERLAY"
 reverse_knock:
-        lda #15
-        sta vid_color
-        PRINT " Reverse knock: seeking track 35."
-        jsr vid_nl
+        PRINTLNC 15, " Reverse knock: seeking track 35."
         jsr sector_check_buffers
         bcc @seek
         lda sector_state
@@ -72,8 +66,7 @@ reverse_knock:
         sta saved_parameters,x
         dex
         bpl :-
-        PRINT " Moving head; do not address drive."
-        jsr vid_nl
+        PRINTLN " Moving head; do not address drive."
         lda #<payload
         sta run_src
         lda #>payload
@@ -119,14 +112,12 @@ reverse_knock:
         jsr vid_nl
         jmp @head_unknown
 :
-        PRINT " Finished; head recalibrated."
-        jsr vid_nl
+        PRINTLN " Finished; head recalibrated."
         jmp reverse_done
 @unknown:
         jsr comm_fail
 @head_unknown:
-        PRINT " Head state unknown; power-cycle drive."
-        jsr vid_nl
+        PRINTLN " Head state unknown; power-cycle drive."
         jmp reverse_done
 @comm:  jsr comm_fail
 reverse_done:
