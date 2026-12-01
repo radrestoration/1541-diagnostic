@@ -52,9 +52,17 @@ of date (menu footer, speed, scan).
 
 **Open items and decisions waiting.**
 - Code size: the ROM data is about 30 KB (resident about 12.5 KB, overlays about 14 KB,
-  text about 7.8 KB of that). Planned clean-up, in order: shared per-tool blocks (missing
-  drive / init error / wait) into helpers, `print_stat` with newline, shorter text, one
-  copy of the header-capture code for the alignment and speed payloads. The user wants
+  text about 7.8 KB of that). Clean-up 2026-11-30 (uncommitted) saved about 1.5 KB (resident
+  482 bytes, main overlay 592, file overlay 393, speed overlay 58): helpers and macros listed
+  under Working conventions, dead exports/variables removed, `bXX :+ / jmp` pairs turned into
+  `jXX`. Second pass the same day saved about 340 bytes more: phrase codes `X_EXITS`/`X_STOPS`
+  in strings (23 prompts), `buffers_ready_res` for `head_mech`/LED, `buffers_ready` on the
+  directory page, `print_job_media_hint` now returns C=1 when it printed (`head_mech` uses
+  it instead of its own copy of the job list). Not done, judged not worth it: one copy of
+  the header-capture code (align at `$0400` in the resident bank and speed at `$0300` in the
+  speed overlay both include `rpm_capture_impl.inc`/`rpm_header_impl.inc` with different
+  options; sharing needs a third upload at a fixed drive address); rewording text (strings
+  are already sized to the screen, savings would be small). The user wants
   repeated code removed as the work goes on and said the 1571 and CIA features can go;
   **not yet decided** whether to drop them from the EasyFlash build or only from a
   KERNAL image (README and CHANGELOG still list them).
@@ -245,7 +253,22 @@ stops it without scratching.
 - Text goes through the macros in `inc/print.inc` (`PRINT`, `PRINTLN`, `PRINTC`, `PRINTLNC` and
   the `...2` forms with a blank line): one call to `vid_pstr`, which treats ASCII 10 inside a
   string as a newline and a byte of `$80+n` as "set colour n". Do not write `PRINT` followed by
-  `jsr vid_nl`, or `COLOR` followed by `PRINT`.
+  `jsr vid_nl`, or `COLOR` followed by `PRINT`. Colour names (`C_RED` ...), `SETPTR` and
+  `PAGE "Title"` (new page with a white title) are in the same file; no literal colour numbers.
+  Bytes `X_EXITS` / `X_STOPS` in a string print "other key exits" / "Any key stops" (table in
+  `video.s`; such strings need braces: `PRINTLN {" Y starts; ", X_EXITS}`).
+- Drive operations use the macros in `inc/drive.inc`: `DRV_RUN` / `RUN_SET` (payload descriptor
+  inline after the call), `DRV_WRITE`, `DRV_CMD`. `drv_command` takes X/Y = text, A = length;
+  `drv_seek` (X/Y = track, sector) runs DOS job `$B0` on buffer 4.
+- Shared blocks, all resident in `main.s` unless noted: `buffers_ready` (C=1 after printing why
+  not, so callers just `jcs` to their wait; `buffers_ready_res` prints "Fail" in the result
+  column first), `print_job_media_hint` (C=1 if it printed), `sector_error` (also prints the media hint),
+  `dos_result` (wait + " DOS status: ..."), `print_stat` and `print_buffers_busy` (both end the
+  line), `head_unknown` / `head_unknown_comm`, `print_digit_hint`, `fetch_track` (sector 0 of
+  track A, `sector.s`), `params_save` / `recalibrate` (file overlay, `headmanual.s`).
+- `key_get` returns `testkey` itself; do not test `testkey` at call sites. Test stubs of
+  `key_get` must do the same and set Z.
+- When inserting a routine between labels, check the code above does not fall through.
 
 - Clean room: do not copy from Jani's cartridge, Zibri's speed test, Commodore listings
   or ROM bytes. `DRIVES/` ROMs are for checksums and emulation only.

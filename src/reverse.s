@@ -3,46 +3,24 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
-.import comm_fail, print_buffers_busy
-.import print_job_media_hint, sector_check_buffers
+.import comm_fail, buffers_ready, head_unknown_comm
+.import params_save, recalibrate, param_save
+.import print_job_media_hint
 .import vid_pstr, vid_nl, vid_hex
-.import drv_write, drv_job, drv_run, drv_read, drv_buf
-.importzp vid_color, sector_state, drv_src, drv_addr, drv_len, job_res
-.importzp run_src, run_len, run_addr, run_wait, run_nres
+.import drv_write, drv_run
+.importzp job_res
+.import drv_run_set, drv_write_set, drv_seek
 .export reverse_knock, reverse_done
 
 
-.segment "DATA"
-saved_parameters: .res 16
-
 .segment "FILEOVERLAY"
 reverse_knock:
-        PRINTLNC 15, " Reverse knock: seeking track 35."
-        jsr sector_check_buffers
-        bcc @seek
-        lda sector_state
-        cmp #5
-        jne @comm
-        jsr print_buffers_busy
-        jsr vid_nl
-        jmp reverse_done
-@seek:
-        lda #<seek_header
-        sta drv_src
-        lda #>seek_header
-        sta drv_src+1
-        lda #2
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        sta drv_addr+1
-        lda #$0e
-        sta drv_addr
-        jsr drv_write
-        jcs @comm
-        lda #$b0
-        ldx #4
-        jsr drv_job
+        PRINTLNC C_GREY, " Reverse knock: seeking track 35."
+        jsr buffers_ready
+        jcs reverse_done
+        ldx #<seek_header
+        ldy #>seek_header
+        jsr drv_seek
         jcs @comm
         lda job_res
         cmp #1
@@ -54,71 +32,17 @@ reverse_knock:
         lda job_res
         jsr print_job_media_hint
         jmp reverse_done
-@run:   lda #<DRV_PARAM
-        sta drv_addr
-        lda #>DRV_PARAM
-        sta drv_addr+1
-        lda #16
-        jsr drv_read
+@run:   jsr params_save
         jcs @comm
-        ldx #15
-:       lda drv_buf,x
-        sta saved_parameters,x
-        dex
-        bpl :-
         PRINTLN " Moving head; do not address drive."
-        lda #<payload
-        sta run_src
-        lda #>payload
-        sta run_src+1
-        lda #<(payload_end-payload)
-        sta run_len
-        lda #>(payload_end-payload)
-        sta run_len+1
-        lda #<DRV_CODE
-        sta run_addr
-        lda #>DRV_CODE
-        sta run_addr+1
-        lda #4
-        sta run_wait
-        lda #0
-        sta run_nres
-        jsr drv_run
-        bcs @unknown
-        lda #<saved_parameters
-        sta drv_src
-        lda #>saved_parameters
-        sta drv_src+1
-        lda #<DRV_PARAM
-        sta drv_addr
-        lda #>DRV_PARAM
-        sta drv_addr+1
-        lda #16
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        jsr drv_write
-        bcs @unknown
-        lda #$c0
-        ldx #4
-        jsr drv_job
-        bcs @unknown
-        lda job_res
-        cmp #1
-        beq :+
-        PRINT " Recalibration failed: job $"
-        lda job_res
-        jsr vid_hex
-        jsr vid_nl
-        jmp @head_unknown
-:
+        DRV_RUN payload, payload_end, DRV_CODE, 4, 0
+        jcs head_unknown_comm
+        DRV_WRITE param_save, DRV_PARAM, 16
+        jcs head_unknown_comm
+        jsr recalibrate
+        bcs reverse_done
         PRINTLN " Finished; head recalibrated."
-        jmp reverse_done
-@unknown:
-        jsr comm_fail
-@head_unknown:
-        PRINTLN " Head state unknown; power-cycle drive."
-        jmp reverse_done
+        rts
 @comm:  jsr comm_fail
 reverse_done:
         rts

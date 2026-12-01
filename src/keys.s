@@ -36,7 +36,13 @@ keytab:
 ; non-blocking: A = key code of a newly pressed key, or 0.
 ; The Z flag is set to match A (callers use BEQ): the scan itself leaves stale flags.
 key_get:
-        jsr key_scan
+        ldx testkey
+        beq @scan
+        lda #0
+        sta testkey
+        txa
+        rts
+@scan:  jsr key_scan
         ora #0
         rts
 
@@ -150,11 +156,6 @@ key_any:
 
 ; blocking: wait for a new key press
 key_wait:
-@l:     lda testkey
-        beq :+
-        ldx #0
-        stx testkey
-        rts
 :       jsr key_get
-        beq @l
+        beq :-
         rts

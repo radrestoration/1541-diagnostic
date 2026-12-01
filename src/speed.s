@@ -12,28 +12,23 @@
 .include "../inc/print.inc"
 .import draw_screen, sel_present, select_drive_key, comm_fail, print_stat, sector_error
 .import select_return_wait
-.import sector_init, sector_fetch, sector_check_buffers
-.importzp sector_state, track, sector
+.import sector_init, fetch_track, sector_check_buffers
+.importzp sector_state, track
 .import vid_pstr, vid_putc, vid_nl, vid_dec8
 .importzp vid_color
 .import key_wait, key_any
 .importzp testkey
 .import drv_write, drv_read, drv_run, drv_run_exec, drv_buf
-.importzp drv_src, drv_addr, drv_len, run_src, run_len, run_addr, run_wait, run_nres, run_key
+.importzp drv_addr, run_key
 .import rpm_calculate
 .importzp rpm_period, rpm_low, rpm_high, rpm_value
+.import drv_run_set, drv_write_set
+.import page_title
 .export speed_test, speed_keys
 .export ev_count, ev_rpm_lo, ev_rpm_hi, burst_no
-.export tot_valid, tot_sync, tot_byte, tot_bad, n_rel, n_out, avg
-.export vmin, vmax, print_tenths
+.export tot_valid, tot_sync, n_rel
+.export print_tenths
 .exportzp pv
-
-
-C_RED    = 2
-C_GREEN  = 5
-C_YELL   = 7
-C_WHITE  = 1
-C_GREY   = 15
 
 DEF_LOW  = 2950             ; limits, RPM tenths: 295.0 .. 305.0
 DEF_HIGH = 3050
@@ -50,10 +45,8 @@ sp_i:      .res 1
 sp_t:      .res 2
 pv:        .res 2           ; value printed by print_tenths
 pd:        .res 4
-sp_class:  .res 1
 sp_off:    .res 1
 sp_left:   .res 1
-sp_c:      .res 3
 sp_mk:     .res 1
 sp_lo:     .res 1
 sp_hi:     .res 1
@@ -84,14 +77,8 @@ avg:         .res 2
 
 .segment "SPEEDOVERLAY"
 speed_test:
-        lda #<DEF_LOW
-        sta rpm_low
-        lda #>DEF_LOW
-        sta rpm_low+1
-        lda #<DEF_HIGH
-        sta rpm_high
-        lda #>DEF_HIGH
-        sta rpm_high+1
+        SETPTR rpm_low, DEF_LOW
+        SETPTR rpm_high, DEF_HIGH
 speed_restart:
         lda #0
         ldx #(dos_note-ev_count)
@@ -115,16 +102,14 @@ speed_restart:
 speed_keys:
         jsr key_wait
         jsr select_drive_key
-        bcc :+
-        jmp speed_restart
-:       cmp #'R'
+        jcs speed_restart
+        cmp #'R'
         jeq speed_restart
         rts
 speed_wait:
         jsr select_return_wait
-        bcc :+
-        jmp speed_restart
-:       rts
+        jcs speed_restart
+        rts
 
 ; The payload overwrites drive RAM $0300-$07FF, so no DOS file may be open.
 ; DOS is only used to park the head on track 18 and start the motor; if it cannot
@@ -139,10 +124,7 @@ speed_prepare:
 @free:  jsr sector_init
         bcs @unread
         lda #18
-        sta track
-        lda #0
-        sta sector
-        jsr sector_fetch
+        jsr fetch_track
         bcc @ok
 @unread:
         lda sector_state
@@ -161,42 +143,15 @@ speed_prepare:
 speed_run:
 @burst: lda burst_no
         bne @nowrite
-        lda #<burst_params      ; mode 0 (motor on, keep going), burst length
-        sta drv_src
-        lda #>burst_params
-        sta drv_src+1
-        lda #<$07C0
-        sta drv_addr
-        lda #>$07C0
-        sta drv_addr+1
-        lda #3
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        jsr drv_write
+        DRV_WRITE burst_params, $07C0, 3
         bcs @comm
 @nowrite:
         lda #0
         sta run_key
         sta testkey
-        lda #<DRV_CODE
-        sta run_addr
-        lda #>DRV_CODE
-        sta run_addr+1
-        lda #31
-        sta run_nres
-        lda #BURST_WAIT
-        sta run_wait
+        RUN_SET pl_speed, pl_speed_end, DRV_CODE, BURST_WAIT, 31
         lda burst_no
         bne @resume
-        lda #<pl_speed
-        sta run_src
-        lda #>pl_speed
-        sta run_src+1
-        lda #<(pl_speed_end-pl_speed)
-        sta run_len
-        lda #>(pl_speed_end-pl_speed)
-        sta run_len+1
         jsr drv_run
         jmp @ran
 @resume:
@@ -241,10 +196,7 @@ speed_collect:
         bne :+
         clc
         rts
-:       lda #<$0700
-        sta drv_addr
-        lda #>$0700
-        sta drv_addr+1
+:       SETPTR drv_addr, $0700
         lda sp_left             ; up to 18 events of six bytes
         asl
         sta sp_off
@@ -274,10 +226,7 @@ speed_collect:
         lda rpm_value
         cmp #<9999
         bcc @store
-@clamp: lda #<9999
-        sta rpm_value
-        lda #>9999
-        sta rpm_value+1
+@clamp: SETPTR rpm_value, 9999
 @store: ldx ev_count
         cpx #MAX_EVENTS
         bcc @add
@@ -629,8 +578,7 @@ div24:                          ; num = num / den (den 16-bit, non-zero)
 ; Redraw the page: limits, what DOS said, the latest reading with a bar, the
 ; figures for the last readings, and a verdict or what is seen while waiting.
 speed_report:
-        jsr draw_screen
-        PRINTLNC C_WHITE, "Speed Test"
+        PAGE "Speed Test"
         PRINTC C_GREY, " Limits "
         lda rpm_low
         sta pv
@@ -649,7 +597,6 @@ speed_report:
         COLOR C_YELL            ; so a read problem is not mistaken for a speed problem
         PRINT " DOS: "
         jsr print_stat
-        jsr vid_nl
 :       jsr vid_nl
         jsr speed_stats
         lda ev_count
@@ -734,15 +681,14 @@ speed_report:
         COLOR C_GREY
         lda running
         beq :+
-        PRINT " Any key stops"
+        PRINT {" ", X_STOPS}
         jmp vid_nl
 :       lda dos_note
         beq :+
         PRINTC C_YELL, " DOS after test: "
         jsr print_stat
-        jsr vid_nl
         COLOR C_GREY
-:       PRINT " R again; other key exits"
+:       PRINT {" R again; ", X_EXITS}
         jmp vid_nl
 
 ; The last ten readings against the limits.

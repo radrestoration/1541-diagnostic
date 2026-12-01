@@ -4,17 +4,19 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
-.import draw_screen, sel_present, select_drive_key, comm_fail, print_buffers_busy
-.import print_missing_drive, select_return_wait, sector_check_buffers, key_wait
+.import sel_present, select_drive_key, comm_fail, buffers_ready, head_unknown, head_unknown_comm
+.import select_return_wait, key_wait
 .import vid_pstr, vid_nl, vid_dec8, vid_hex
 .import drv_write, drv_job, drv_run, drv_read, drv_buf
-.importzp vid_color, sector_state, drv_src, drv_addr, drv_len, job_res
-.importzp run_src, run_len, run_addr, run_wait, run_nres
-.export head_manual, manual_prompt, manual_loop, manual_wait, manual_phase
+.importzp drv_addr, job_res
+.import drv_run_set, drv_write_set, drv_seek
+.import page_title
+.export params_save, recalibrate, param_save
+.export head_manual, manual_prompt, manual_loop, manual_phase
 
 
 .segment "DATA"
-manual_saved: .res 16
+param_save: .res 16             ; payload parameter bytes, see params_save
 manual_phase: .res 1
 manual_action: .res 1
 manual_exit_pending: .res 1
@@ -22,10 +24,9 @@ manual_select: .res 1
 
 .segment "FILEOVERLAY"
 head_manual:
-        jsr draw_screen
-        PRINTLNC 1, "Manual Half-Track Exerciser"
-        PRINTLNC 15, " Requires readable track 18."
-        PRINTLN " S begins; other key exits"
+        PAGE "Manual Half-Track Exerciser"
+        PRINTLNC C_GREY, " Requires readable track 18."
+        PRINTLN {" S begins; ", X_EXITS}
 manual_prompt:
         jsr key_wait
         jsr select_drive_key
@@ -34,31 +35,11 @@ manual_prompt:
         jne manual_exit
         jsr sel_present
         beq manual_prompt
-        jsr sector_check_buffers
-        bcc @seek
-        lda sector_state
-        cmp #5
-        jne manual_comm
-        jsr print_buffers_busy
-        jsr vid_nl
-        jmp manual_wait
-@seek:
-        lda #<manual_header
-        sta drv_src
-        lda #>manual_header
-        sta drv_src+1
-        lda #2
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        sta drv_addr+1
-        lda #$0e
-        sta drv_addr
-        jsr drv_write
-        jcs manual_comm
-        lda #$b0
-        ldx #4
-        jsr drv_job
+        jsr buffers_ready
+        jcs manual_wait
+        ldx #<manual_header
+        ldy #>manual_header
+        jsr drv_seek
         jcs manual_comm
         lda job_res
         cmp #1
@@ -120,60 +101,13 @@ beq manual_move
         lda #3
 manual_move:
         sta manual_action
-        lda #<DRV_PARAM
-        sta drv_addr
-        lda #>DRV_PARAM
-        sta drv_addr+1
-        lda #16
-        jsr drv_read
+        jsr params_save
         jcs manual_unknown
-        ldx #15
-:       lda drv_buf,x
-        sta manual_saved,x
-        dex
-        bpl :-
-        lda #<manual_action
-        sta drv_src
-        lda #>manual_action
-        sta drv_src+1
-        lda #1
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        jsr drv_write
+        DRV_WRITE manual_action, DRV_PARAM, 1
         jcs manual_unknown
-        lda #<manual_payload
-        sta run_src
-        lda #>manual_payload
-        sta run_src+1
-        lda #<(manual_payload_end-manual_payload)
-        sta run_len
-        lda #>(manual_payload_end-manual_payload)
-        sta run_len+1
-        lda #<DRV_CODE
-        sta run_addr
-        lda #>DRV_CODE
-        sta run_addr+1
-        lda #1
-        sta run_wait
-        lda #0
-        sta run_nres
-        jsr drv_run
+        DRV_RUN manual_payload, manual_payload_end, DRV_CODE, 1, 0
         jcs manual_unknown
-        ; Preserve the original parameter byte before installing the action.
-        lda #<manual_saved
-        sta drv_src
-        lda #>manual_saved
-        sta drv_src+1
-        lda #<DRV_PARAM
-        sta drv_addr
-        lda #>DRV_PARAM
-        sta drv_addr+1
-        lda #16
-        sta drv_len
-        lda #0
-        sta drv_len+1
-        jsr drv_write
+        DRV_WRITE param_save, DRV_PARAM, 16     ; put back what the action overwrote
         jcs manual_unknown
         lda manual_exit_pending
         jne manual_home
@@ -192,29 +126,15 @@ manual_request_home:
         lda #2
         jmp manual_move
 manual_home:
-        lda #$c0
-        ldx #4
-        jsr drv_job
-        bcs manual_unknown
-        lda job_res
-        cmp #1
-        beq :+
-        PRINT " Recalibration failed: job $"
-        lda job_res
-        jsr vid_hex
-        jsr vid_nl
-        jmp manual_head_unknown
-:
+        jsr recalibrate
+        bcs manual_wait
         PRINTLN " Head recalibrated."
         lda manual_select
         beq :+
         jsr select_drive_key
-:
-        rts
+:       rts
 manual_unknown:
-        jsr comm_fail
-manual_head_unknown:
-        PRINTLN " Head state unknown; power-cycle drive."
+        jsr head_unknown_comm
         jmp manual_wait
 manual_comm:
         jsr comm_fail
@@ -223,6 +143,38 @@ manual_wait:
         jcs head_manual
 manual_exit:
         rts
+; Keep the 16 payload parameter bytes at DRV_PARAM in param_save, because a
+; payload run overwrites them. C=1 if the drive did not answer.
+params_save:
+        SETPTR drv_addr, DRV_PARAM
+        lda #16
+        jsr drv_read
+        bcs @e
+        ldx #15
+:       lda drv_buf,x
+        sta param_save,x
+        dex
+        bpl :-
+@e:     rts
+
+; Have DOS bump the head back to a known track (job $C0, buffer 4).
+; C=0 done; C=1 after printing why the head position is unknown.
+recalibrate:
+        lda #$C0
+        ldx #4
+        jsr drv_job
+        jcs head_unknown_comm
+        lda job_res
+        cmp #1
+        beq @ok
+        PRINTC C_RED, " Recalibration failed: job $"
+        lda job_res
+        jsr vid_hex
+        jsr vid_nl
+        jmp head_unknown
+@ok:    clc
+        rts
+
 manual_header: .byte 18,0
 manual_payload: .incbin "../build/manualstep.bin"
 manual_payload_end:

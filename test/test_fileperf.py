@@ -110,12 +110,13 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
                 m.m[labels['testkey']] = ord('Q')
             m.c = int(fail == 'outer-job')
             m.o_RTS('imp', None)
-        elif m.pc == labels['key_get']:
-            m.a = 0
+        elif m.pc == labels['key_get']:    # no key down: only the test hook
+            m.a, m.m[labels['testkey']] = m.m[labels['testkey']], 0
+            m.z = int(m.a == 0)
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_command']:
-            src = m.m[labels['drv_src']] | m.m[labels['drv_src'] + 1] << 8
-            length = m.m[labels['drv_len']]
+            src = m.x | m.y << 8
+            length = m.a
             command = bytes(m.m[src:src + length])
             calls.append(('command', command))
             m.c = int(fail == ('format' if command.startswith(b'N:') else 'scratch'))

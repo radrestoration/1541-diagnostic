@@ -213,6 +213,15 @@ vid_pstr:
         sta p1
         pla
         sta p1+1
+        jsr pstr
+        lda p1+1
+        pha
+        lda p1
+        pha
+        rts
+
+; Print the string after p1 up to its zero; p1 is left on the zero.
+pstr:
 @l:     inc p1
         bne :+
         inc p1+1
@@ -221,19 +230,40 @@ vid_pstr:
         beq @end
         bmi @col
         cmp #10
-        bne @put
-        jsr vid_nl
+        beq @nl
+        cmp #PHRASES+1
+        bcs @put
+        tax                     ; a common phrase: print it, then carry on
+        lda p1+1
+        pha
+        lda p1
+        pha
+        lda phrase_lo-1,x
+        sta p1
+        lda phrase_hi-1,x
+        sta p1+1
+        jsr pstr
+        pla
+        sta p1
+        pla
+        sta p1+1
+        jmp @l
+@nl:    jsr vid_nl
         jmp @l
 @col:   and #$0F
         sta vid_color
         jmp @l
 @put:   jsr vid_putc
         jmp @l
-@end:   lda p1+1
-        pha
-        lda p1
-        pha
-        rts
+@end:   rts
+
+; Phrases used in many prompts (codes X_EXITS... in print.inc). Each address is
+; one before its text because pstr advances first.
+ph_exits: .byte "other key exits", 0
+ph_stops: .byte "Any key stops", 0
+phrase_lo: .byte <(ph_exits-1), <(ph_stops-1)
+phrase_hi: .byte >(ph_exits-1), >(ph_stops-1)
+PHRASES = phrase_hi-phrase_lo
 
 vid_hex:
         pha

@@ -4,9 +4,12 @@
 ;   PRINT "text"          PRINTLN "text"        (adds a newline)
 ;   PRINTC c, "text"      PRINTLNC c, "text"    (set colour c first)
 ;   PRINTLN2 / PRINTLNC2  end with a blank line (two newlines)
+;   PAGE "title"          new page (draw_screen) with a white title line
+; A byte X_EXITS or X_STOPS in a string prints that common phrase; strings with one
+; need braces, e.g. PRINTLN {" Y starts; ", X_EXITS}.
 .macro PRINT s
         jsr vid_pstr
-        .asciiz s
+        .byte s, 0
 .endmacro
 .macro PRINTLN s
         jsr vid_pstr
@@ -28,7 +31,32 @@
         jsr vid_pstr
         .byte $80+c, s, 10, 10, 0
 .endmacro
+.macro PAGE s
+        jsr page_title
+        .byte s, 10, 0
+.endmacro
+X_EXITS = 1                     ; "other key exits"
+X_STOPS = 2                     ; "Any key stops"
 .macro COLOR c
         lda #c
         sta vid_color
+.endmacro
+
+; Colours used by the pages (C64 palette numbers)
+C_WHITE  = 1
+C_RED    = 2
+C_CYAN   = 3
+C_GREEN  = 5
+C_YELL   = 7
+C_DARK   = 11
+C_MID    = 12
+C_LGREEN = 13
+C_GREY   = 15
+
+; Store the address lbl in the two-byte pointer zp.
+.macro SETPTR zp, lbl
+        lda #<lbl
+        sta zp
+        lda #>lbl
+        sta zp+1
 .endmacro

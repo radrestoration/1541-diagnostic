@@ -13,7 +13,7 @@
 .export iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .export iec_talk, iec_tksa, iec_in, iec_untalk
 .export iec_delay_ms
-.exportzp iec_err, iec_eoi, cnt, eoi2, byte, timer_bad
+.exportzp iec_err, iec_eoi, cnt, byte, timer_bad
 
 ; error codes
 E_NODEV  = 1    ; no device answered (DATA not held low)

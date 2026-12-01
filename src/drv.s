@@ -5,11 +5,12 @@
 .import iec_delay_ms, ui_tick, key_any
 .import iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .import iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
-.importzp iec_err, iec_eoi
+.importzp iec_eoi
 
 .export drv_open15, drv_probe, drv_write, drv_exec, drv_read, drv_status, drv_init_disk
 .export drv_command, drv_wait_status
 .export drv_run, drv_run_exec, drv_poke, drv_job
+.export drv_run_set, drv_write_set, drv_seek
 .exportzp drv_dev, drv_src, drv_addr, drv_len
 .exportzp run_src, run_len, run_addr, run_wait, run_nres, job_res, run_key
 .export drv_buf, drv_stat
@@ -71,8 +72,11 @@ drv_open15:
         sec
         rts
 
-; Send a nonempty command from drv_src, with an 8-bit length in drv_len.
+; Send a nonempty command: X/Y = address, A = length (1-255).
 drv_command:
+        stx drv_src
+        sty drv_src+1
+        sta drv_len
         jsr open15
         bcs @err
         ldy #0
@@ -307,6 +311,61 @@ drv_poke:
         lda #0
         sta drv_len+1
         jmp drv_write
+
+; Inline argument blocks for the DRV_RUN, RUN_SET and DRV_WRITE macros
+; (inc/drive.inc): the bytes after the caller's JSR are copied to run_src..
+; run_nres (8 bytes) or drv_src..drv_len (6 bytes), and the caller continues
+; after them.
+drv_write_set:
+        ldx #drv_src
+        ldy #6
+        bne inline_copy
+drv_run_set:
+        ldx #run_src
+        ldy #8
+inline_copy:
+        sty wcnt
+        pla
+        sta pos
+        pla
+        sta pos+1
+        ldy #0
+@c:     iny
+        lda (pos),y
+        sta 0,x
+        inx
+        cpy wcnt
+        bne @c
+        tya                     ; return past the block
+        clc
+        adc pos
+        tax
+        lda pos+1
+        adc #0
+        pha
+        txa
+        pha
+        rts
+
+; Seek with DOS job $B0 on buffer 4, whose track and sector live at $0E/$0F.
+; X/Y = address of the track and sector bytes. C=0 when the job finished, with
+; its result in job_res.
+drv_seek:
+        stx drv_src
+        sty drv_src+1
+        lda #$0E
+        sta drv_addr
+        lda #0
+        sta drv_addr+1
+        sta drv_len+1
+        lda #2
+        sta drv_len
+        jsr drv_write
+        bcs @e
+        lda #$B0
+        ldx #4
+        jmp drv_job
+@e:     rts
 
 ; Upload a payload, run it, wait, and fetch DRV_DONE + results.
 ; The payload turns interrupts off, so the drive cannot answer the bus while it

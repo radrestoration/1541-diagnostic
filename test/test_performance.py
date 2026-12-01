@@ -79,8 +79,9 @@ def run(present=True, allocated=0, status=b'00, OK,00,00\0',
             if cancel_after == len(jobs):
                 m.m[labels['testkey']] = ord('Q')
             m.o_RTS('imp', None)
-        elif m.pc == labels['key_get']:
-            m.a = 0
+        elif m.pc == labels['key_get']:    # no key down: only the test hook
+            m.a, m.m[labels['testkey']] = m.m[labels['testkey']], 0
+            m.z = int(m.a == 0)
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_command']:
             raise AssertionError('timed read must not send a generic DOS command')

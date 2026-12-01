@@ -835,8 +835,8 @@ def command_key(key, target, comm_error=False):
             m.c = int(comm_error)
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_command']:
-            src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-            length = m.m[lbl['drv_len']] | m.m[lbl['drv_len'] + 1] << 8
+            src = m.x | m.y << 8
+            length = m.a
             commands.append(bytes(m.m[src:src + length]))
             m.c = 0
             m.o_RTS('imp', None)
@@ -943,8 +943,8 @@ def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_command']:
-            src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-            length = m.m[lbl['drv_len']]
+            src = m.x | m.y << 8
+            length = m.a
             calls.append(bytes(m.m[src:src + length]))
             m.c = 0
             m.o_RTS('imp', None)
@@ -1055,8 +1055,8 @@ def mode_key(key, allocated=0):
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_command']:
-            src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-            calls.append(bytes(m.m[src:src + m.m[lbl['drv_len']]]))
+            src = m.x | m.y << 8
+            calls.append(bytes(m.m[src:src + m.a]))
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_wait_status']:
@@ -1290,8 +1290,8 @@ def validate_run(answer, allocated=0, status=b'00, OK,00,00\0', failure=None):
             m.c = int(failure == 'read')
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_command']:
-            src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-            length = m.m[lbl['drv_len']] | m.m[lbl['drv_len'] + 1] << 8
+            src = m.x | m.y << 8
+            length = m.a
             calls.append(('command', m.m[lbl['drv_dev']], bytes(m.m[src:src + length])))
             m.c = int(failure == 'command')
             m.o_RTS('imp', None)
@@ -1429,8 +1429,8 @@ if True:  # the remaining checks cover the overlay-based screens
                 m.c = int(failure == 'run')
                 m.o_RTS('imp', None)
             elif m.pc == lbl['drv_command']:
-                src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-                length = m.m[lbl['drv_len']] | m.m[lbl['drv_len'] + 1] << 8
+                src = m.x | m.y << 8
+                length = m.a
                 calls.append(('command', m.m[lbl['drv_dev']], bytes(m.m[src:src + length])))
                 m.c = int(failure == 'command')
                 m.o_RTS('imp', None)

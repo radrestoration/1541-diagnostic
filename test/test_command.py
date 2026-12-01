@@ -27,8 +27,7 @@ def machine(symbol):
 def send(command, fail_at=None):
     m = machine('drv_command')
     m.m[labels['drv_dev']] = 10
-    m.m[labels['drv_src']:labels['drv_src'] + 2] = b'\x00\x09'
-    m.m[labels['drv_len']] = len(command)
+    m.x, m.y, m.a = 0x00, 0x09, len(command)
     m.m[0x900:0x900 + len(command)] = command
     calls = []
     primitives = ('iec_listen', 'iec_second', 'iec_out', 'iec_out_eoi',
