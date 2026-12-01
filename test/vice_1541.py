@@ -149,12 +149,12 @@ def main():
         assert result["tot_valid"] == b"\0\0" and result["tot_sync"] != b"\0\0", result
         print("PASS speed test without a disk: keeps trying, no revolutions, no sync reported", flush=True)
 
-        result = execute(tmp, "manual",
-                         [("H", "head_loop"), ("M", "manual_prompt"), ("S", "manual_loop"),
-                          (0x85, "manual_loop"), (0x86, "manual_loop"), ("Q", "head_loop")],
-                         {"manual_phase": 1, "job_res": 1}, image)
-        assert result == {"manual_phase": b"\x22", "job_res": b"\1"}, result
-        print("PASS manual head controls: out, in, and DOS recalibration", flush=True)
+        result = execute(tmp, "half-steps",
+                         [("H", "head_loop"), (0x88, "head_loop"), (0x8B, "head_loop"),
+                          (0x88, "head_loop"), (0x85, "head_loop")],
+                         {"step_phase": 1, "step_active": 1, "job_res": 1}, image)
+        assert result == {"step_phase": b"\x21", "step_active": b"\0", "job_res": b"\1"}, result
+        print("PASS head exerciser half-steps: out, in, out, then bump recalibrates", flush=True)
 
         result = execute(tmp, "viewer", [("V", "sector_loop"), ("R", "sector_loop")],
                          {"sector_state": 1, "sector_data": 256}, image)

@@ -4,14 +4,15 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
-.import draw_screen, sel_present, select_drive_key, cache_status, comm_fail, ui_tick
+.import sel_present, select_drive_key, cache_status, comm_fail, ui_tick
 .import select_return_wait, print_buffers_busy, buffers_ready, print_stat, tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl
 .import key_wait, key_get
+.import print_tod, res_ok, res_pos, res_fail_text
 .import sector_init_unchecked, sector_job, sector_count, drv_wait_status
 .import iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .import iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort, iec_delay_ms
-.importzp drv_dev, drv_src, sector_state, iec_eoi, iec_err, vid_color, track, sector, job_res
+.importzp drv_dev, drv_src, sector_state, iec_eoi, iec_err, vid_color, vid_col, track, sector, job_res
 .import drv_stat
 .import drv_command
 .import page_title
@@ -50,6 +51,8 @@ fileperf_confirm:
 fileperf_confirm_start:
         jsr sel_present
         jeq file_performance
+        PAGE "File Performance Test"    ; one line per step, result at the right
+        PRINTLNC2 C_GREY, {" Times in mm:ss.t. ", X_STOPS, " reads."}
         lda #0
         sta fp_channel
         sta fp_owned
@@ -58,18 +61,21 @@ fileperf_confirm_start:
         jcs fileperf_wait
         lda fp_format
         beq @no_format
+        PRINTC C_GREY, " Format disk"
         DRV_CMD fp_format_cmd, fp_format_cmd_end
         jcs fp_format_error
-        PRINTLN " Formatting disk; please wait."
         lda #120
         jsr drv_wait_status
         jcs fp_format_error
         jsr cache_status
         jsr fp_status_ok
-        bcc @no_format
+        bcc @formatted
         jsr fp_report_status
         jmp fileperf_wait
+@formatted:
+        jsr res_ok
 @no_format:
+        PRINTC C_GREY, " Write 1024 bytes"
         jsr tod_reset
         lda #1
         sta fp_channel
@@ -125,8 +131,8 @@ fileperf_confirm_start:
         jcs fp_uncertain
         jsr fp_status_ok
         jcs fp_write_status
-        PRINT " Write elapsed mm:ss.t: "
         jsr fp_time
+        PRINTC C_GREY, " Read and verify"
         jsr tod_reset
         lda #2
         sta fp_channel
@@ -178,9 +184,7 @@ fileperf_confirm_start:
         jcs fp_uncertain
         jsr fp_status_ok
         jcs fp_read_status
-        PRINT " Read elapsed mm:ss.t:  "
         jsr fp_time
-        PRINTLN " Data verified."
         jmp fp_cleanup
 
 fp_write_status:
@@ -188,10 +192,12 @@ fp_read_status:
         jsr fp_report_status
         jmp fp_fail_cleanup
 fp_mismatch:
+        jsr fp_mark
         PRINTLNC C_RED, " Data mismatch or incorrect file length."
         jmp fp_fail_cleanup
 fp_fail:
         jsr iec_abort
+        jsr fp_mark
         jsr comm_fail
 fp_fail_cleanup:
         lda #1
@@ -204,16 +210,19 @@ fp_close_unowned:
         jcs fp_uncertain
         jmp fileperf_wait
 fp_unknown:
+        jsr fp_mark
         jsr comm_fail
         jsr fp_close
         PRINTLNC C_RED, " File creation uncertain; inspect disk."
         jmp fileperf_wait
 fp_uncertain:
         jsr iec_abort
+        jsr fp_mark
         jsr comm_fail
         PRINTLNC C_RED, " Cleanup uncertain; inspect DIAG-PERF."
         jmp fileperf_wait
 fp_format_error:
+        jsr fp_mark
         jsr comm_fail
         PRINTLN " Format outcome unknown; inspect disk."
         jmp fileperf_wait
@@ -221,6 +230,7 @@ fp_format_error:
 fp_cleanup:
         lda fp_owned
         jeq fileperf_wait
+        PRINTC C_GREY, " Delete test file"
         DRV_CMD fp_scratch, fp_scratch_end
         jcs fp_uncertain
         jsr fp_status
@@ -270,7 +280,7 @@ fp_cleanup:
         lda drv_stat+2,x
         cmp #','
         jne fp_scratch_error
-        PRINTLNC C_GREY, " Test file deleted."
+        jsr res_ok
         lda fp_failed
         jne fileperf_wait
         jmp fp_outer
@@ -280,7 +290,6 @@ fp_scratch_error:
         jmp fileperf_wait
 
 fp_outer:
-        PRINTLNC C_GREY, " Outer reads; any key stops"
         ; The guard passed before this test and both test channels are closed.
         ; DOS leaves buffer 3 flagged in $024F after a file write, so the
         ; guard would now report a false positive.
@@ -298,12 +307,16 @@ fp_outer:
         jsr print_buffers_busy
         jmp fileperf_wait
 @init_comm:
+        jsr fp_mark
         jsr comm_fail
         jmp fileperf_wait
 :
         lda #1
         sta track
 @track:
+        PRINTC C_GREY, " Read track "
+        lda track
+        jsr vid_dec8
         lda #0
         sta sector
         jsr tod_reset
@@ -312,10 +325,8 @@ fp_outer:
         lda sector_state
         cmp #3
         beq @init_comm
-        PRINTC C_RED, " Read failed T"
-        lda track
-        jsr vid_dec8
-        PRINT " S"
+        jsr fp_mark
+        PRINTC C_RED, " Read failed: sector "
         lda sector
         jsr vid_dec8
         PRINT " job $"
@@ -333,10 +344,6 @@ fp_outer:
         jsr sector_count
         cmp sector
         bne @job
-        PRINT " Track "
-        lda track
-        jsr vid_dec8
-        PRINT " elapsed mm:ss.t: "
         jsr fp_time
         lda track
         cmp #35
@@ -345,7 +352,8 @@ fp_outer:
         sta track
         jmp @track
 @cancel:
-        PRINTLN " Outer reads cancelled."
+        jsr res_pos
+        PRINTLNC C_YELL, "Stopped"
 fileperf_wait:
         jsr select_return_wait
         jcs file_performance
@@ -353,9 +361,8 @@ fp_exit:
         rts
 
 fp_format_prompt:
-        jsr draw_screen
-        PRINTLNC C_RED, " Format Before Performance Test"
-        PRINTLN " All data on this disk will be lost."
+        PAGE "Format, Then Performance Test"
+        PRINTLNC C_RED, " All data on this disk will be lost."
         PRINTLN {" Y formats and tests; ", X_EXITS}
 fileperf_format_confirm:
         jsr key_wait
@@ -461,24 +468,21 @@ fp_status_ok:
 @bad:  sec
         rts
 fp_report_status:
+        jsr fp_mark
         PRINTC C_RED, " DOS status: "
         jmp print_stat
+
+; Step time in the result column.
 fp_time:
-        lda $DC0B
-        lda $DC0A
-        jsr vid_hex
-        lda #':'
-        jsr vid_putc
-        lda $DC09
-        jsr vid_hex
-        lda #'.'
-        jsr vid_putc
-        lda $DC08
-        and #$0F
-        clc
-        adc #'0'
-        jsr vid_putc
-        jmp vid_nl
+        jsr res_pos
+        COLOR C_WHITE
+        jmp print_tod
+; Before an error message: "Fail" for the step on this line, if one is open.
+fp_mark:
+        lda vid_col
+        beq :+
+        jmp res_fail_text
+:       rts
 
 fp_names_lo: .byte <fp_write_name, <fp_read_name
 fp_names_hi: .byte >fp_write_name, >fp_read_name

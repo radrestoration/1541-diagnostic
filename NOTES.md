@@ -25,7 +25,7 @@ of date (menu footer, speed, scan).
   that finish say *Select drive or any other key to return to menu* (`select_return_wait`
   in `main.s`, C=1 means a drive key was pressed and the page should restart).
   Destructive tools need an explicit `Y`; any other key cancels. Text-entry pages
-  (format name/ID, DOS command, manual stepping) keep STOP as the exit.
+  (format name/ID, DOS command) keep STOP as the exit.
 - No "..." in messages, no trailing full stop on key hints, no "No drive at selected
   unit" in page bodies (row 24 shows it). Errors that come from `sector_init` or
   `sector_fetch` go through `sector_error` (resident, in `sector.s`).
@@ -41,6 +41,17 @@ of date (menu footer, speed, scan).
 - Alignment table: `align` payload is linked at `$0400` and uploaded once; the table skips
   the outward sample (bit 7 of the sector-count parameter); about 2.4 s per track. Between
   column shows 0 when nothing is readable there (timeouts at the half-track are normal).
+  The H detail page was removed 2026-11-30, so the payload's outward sample is now unused
+  (could be dropped from `drive/align.s` and `test_align.py`; payload was VICE-verified as is).
+- Head exerciser: the manual half-track page was removed 2026-11-30; F6/F7 step and stay
+  (`head_step` in `headmanual.s`), keys other than F2/F5/F6/F7 call `head_step_done` first.
+- No track progress during a DOS format (verified in VICE 2026-11-30, true-drive 1541,
+  stock KERNAL, BASIC probe): `OPEN15,8,15,"N:TEST,ID"` did not return for the whole format
+  (149 s emulated); M-R sent afterwards was answered at once and already showed the
+  finished state. The drive holds the bus while N: runs, so the format phase can only show
+  dots; slow format's own verify pass shows tracks on the grid.
+- Progress dots (`ui_tick` in the drive waits) go on the current line: print the step's
+  label first, then the wait, then the result (`res_pos` column or `vid_bol`).
 - Speed test: no spindle stop and no spin-up page; 0.5 s bursts, display refreshes about
   once a second; figures are over the last 10 readings; keeps trying until a key is
   pressed and shows header/no-sync/bad counts and DOS's own status while it has nothing.
@@ -62,7 +73,9 @@ of date (menu footer, speed, scan).
   the header-capture code (align at `$0400` in the resident bank and speed at `$0300` in the
   speed overlay both include `rpm_capture_impl.inc`/`rpm_header_impl.inc` with different
   options; sharing needs a third upload at a fixed drive address); rewording text (strings
-  are already sized to the screen, savings would be small). The user wants
+  are already sized to the screen, savings would be small). A last tidy (about 110 bytes):
+  `f3_key` (keys.s), `print_tod`, `print_blocks`, `cache_slot`, `print_fast_name`,
+  `print_pad3` falling into `print_pad2`. The user wants
   repeated code removed as the work goes on and said the 1571 and CIA features can go;
   **not yet decided** whether to drop them from the EasyFlash build or only from a
   KERNAL image (README and CHANGELOG still list them).
@@ -71,7 +84,12 @@ of date (menu footer, speed, scan).
   the bootloader's image format and size limits first; the program would have to shrink to
   8-16 KB or be split or compressed. The C64 RAM test matters little there: a bad-RAM C64
   needs fixing before a drive can be checked.
-- Head exerciser tidy-up (drop the separate manual page), a UI pass after real-hardware
+  Size check 2026-11-30: all code and data is about 26.5 KB (resident 13.0, main overlay
+  6.3, file 3.0, speed 3.3, RAM-test payloads 1.0); zlib/xz estimate 15.6/14.4 KB compressed.
+  The CIA page is about 1.9 KB (1.4 resident + payloads), the 1571 mode page and the
+  1571 options a few hundred bytes more. So 8 KB is out of reach even compressed without
+  dropping most features; 16 KB looks possible compressed with 1571/CIA left out.
+- A UI pass after real-hardware
   use, real-drive validation of everything marked "no" in the README table.
 
 **Gotchas for the next session.**
@@ -265,7 +283,8 @@ stops it without scratching.
   column first), `print_job_media_hint` (C=1 if it printed), `sector_error` (also prints the media hint),
   `dos_result` (wait + " DOS status: ..."), `print_stat` and `print_buffers_busy` (both end the
   line), `head_unknown` / `head_unknown_comm`, `print_digit_hint`, `fetch_track` (sector 0 of
-  track A, `sector.s`), `params_save` / `recalibrate` (file overlay, `headmanual.s`).
+  track A, `sector.s`), `params_save` / `recalibrate` / `head_step` (file overlay,
+  `headmanual.s`), `vid_bol` (newline unless at column 0: use after progress dots).
 - `key_get` returns `testkey` itself; do not test `testkey` at call sites. Test stubs of
   `key_get` must do the same and set Z.
 - When inserting a routine between labels, check the code above does not fall through.

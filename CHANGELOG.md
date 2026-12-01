@@ -6,6 +6,19 @@
 
 ## Unreleased
 
+- Head exerciser: the separate manual half-track page is gone; F6/F7 now half-step in/out
+  and leave the head there, showing the position. Other keys have DOS recalibrate first.
+- Alignment check: the H detail page (centre/out/in on tracks 2, 18, 34) is gone.
+- File performance test: one line per step (format, write, read and verify, delete, read
+  track 1 and 35) with the time or OK/Fail in a right-hand column.
+- Formats: shorter pages. Quick/DOS format show one warning line, then the entry, then a
+  summary to confirm, and "Formatting ... OK/Fail". Slow format: Y = 35 tracks, B = 70,
+  progress on the error scan's track grid.
+- Reverse knock prints "moving head" with progress dots on the same line, then "Finished.".
+- Read failures now add the "Check for a readable disk" hint on every page; "buffers in
+  use" and "Recalibration failed" are always red.
+- Code clean-up: about 2 KB smaller.
+
 ## v0.1.0 - 2026-11-29
 
 First alpha. `1541-diagnostic-v0.1.0.zip` holds `diag.crt` (an EasyFlash cartridge

@@ -174,18 +174,18 @@ assert bytes(byte for byte, _ in sent) == bytes(i % 256 ^ (i // 256) for i in ra
 assert [i for i, (_, eoi) in enumerate(sent) if eoi] == [1023]
 assert incoming == 1024
 assert ('command', b'S0:DIAG-PERF') in calls
-assert any('Data verified.' in row for row in rows), rows
-assert any('Test file deleted.' in row for row in rows), rows
-assert any('Write elapsed' in row for row in rows) and any('Read elapsed' in row for row in rows)
+assert any(row.startswith(' Read and verify') and row.endswith('00:00.0') for row in rows), rows
+assert any(row.startswith(' Delete test file') and row.endswith('OK') for row in rows), rows
+assert any(row.startswith(' Write 1024 bytes') for row in rows) and '' not in rows[3:8], rows
 assert [item[1] for item in calls if item[0] == 'job'] == (
     [(1, sec) for sec in range(21)] + [(35, sec) for sec in range(17)])
-assert any('Track 1 elapsed' in row for row in rows), rows
-assert any('Track 35 elapsed' in row for row in rows), rows
+assert any(row.startswith(' Read track 1 ') and row.endswith('00:00.0') for row in rows), rows
+assert any(row.startswith(' Read track 35') and row.endswith('00:00.0') for row in rows), rows
 _, calls, _, incoming, rows = run(format_first=True)
 assert calls[:4] == [('open15',), ('allocation',), ('command', b'N:DIAG-PERF,DP'),
                      ('format-status', 120)], calls
 assert incoming == 1024 and ('command', b'S0:DIAG-PERF') in calls
-assert any('Data verified.' in row for row in rows), rows
+assert any(row.startswith(' Read and verify') and row.endswith('00:00.0') for row in rows), rows
 _, calls, _, incoming, _ = run(format_first=True, format_confirm='N')
 assert not calls and not incoming
 _, calls, _, incoming, rows = run(format_first=True, allocated=1)
@@ -201,10 +201,10 @@ for options, message in (
     assert not incoming and not any(call[0] == 'listen' for call in calls), calls
 _, _, _, _, rows = run(statuses=[b'00, OK,00,00\0'] * 5 +
                        [b'01, FILES SCRATCHED, 01, 00\0'])
-assert any('Test file deleted.' in row for row in rows), rows
+assert any(row.startswith(' Delete test file') and row.endswith('OK') for row in rows), rows
 _, calls, _, _, rows = run(close_retries=2)
 assert sum(call == ('close-unlisten',) for call in calls) == 3
-assert any('Data verified.' in row for row in rows)
+assert any(row.startswith(' Read and verify') for row in rows)
 _, calls, _, _, rows = run(close_retries=8)
 assert sum(call == ('close-unlisten',) for call in calls) == 8
 assert any('Cleanup uncertain' in row for row in rows)
@@ -220,8 +220,8 @@ for options, message, scratched in (
     ({'bad_byte': 500}, 'Data mismatch', True),
     ({'early_eoi': 500}, 'Data mismatch', True),
     ({'missing_eoi': True}, 'Data mismatch', True),
-    ({'outer_error': (35, 3)}, 'Read failed T35 S3 job $03', True),
-    ({'cancel_outer': 3}, 'Outer reads cancelled', True),
+    ({'outer_error': (35, 3)}, 'Read failed: sector 3 job $03', True),
+    ({'cancel_outer': 3}, 'Stopped', True),
     ({'fail': 'initialize'}, 'Communication failed', True),
     ({'fail': 'outer-write'}, 'Communication failed', True),
     ({'fail': 'outer-job'}, 'Communication failed', True),

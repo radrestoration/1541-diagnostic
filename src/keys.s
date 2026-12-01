@@ -1,6 +1,6 @@
 ; keys.s -- keyboard matrix scan (no KERNAL). Returns one code per key press.
 .include "../inc/hw.inc"
-.export key_get, key_wait, key_any, testkey
+.export key_get, key_wait, key_any, testkey, f3_key
 
 ; key codes returned (PETSCII-like): letters/digits = ASCII upper case,
 ; RETURN $0D, SPACE $20, DEL $14, RUN/STOP $03, HOME $13,
@@ -159,3 +159,16 @@ key_wait:
 :       jsr key_get
         beq :-
         rts
+
+; After F3: the next key, if it is one of the drive-selection digits 8/9/0/1 or
+; STOP ($03), so it can be typed; otherwise A = 0.
+f3_key:
+        jsr key_wait
+        ldx #4
+:       cmp f3_keys,x
+        beq @r
+        dex
+        bpl :-
+        lda #0
+@r:     rts
+f3_keys: .byte "8901", $03

@@ -2,7 +2,7 @@
 ; Lower-case character set. Text is ASCII; converted to screen codes here.
 .include "../inc/hw.inc"
 
-.export vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_goto, vid_clrline
+.export vid_init, vid_cls, vid_putc, vid_pstr, vid_bol, vid_hex, vid_nl, vid_goto, vid_clrline
 .export vid_dec8
 .exportzp vid_row, vid_col, vid_color, vid_top, vid_rev
 
@@ -208,6 +208,13 @@ vid_putc:
         rts
 
 ; print the zero-terminated string following the JSR
+; Newline unless the cursor is already at the start of a line.
+vid_bol:
+        lda vid_col
+        beq :+
+        jmp vid_nl
+:       rts
+
 vid_pstr:
         pla
         sta p1

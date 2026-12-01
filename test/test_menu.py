@@ -188,26 +188,32 @@ assert calls[2][0:2] == ('write', 0x300) and calls[2][2] == open(
 assert calls[3:] == [('exec', 0x300)] + [('delay', 250)] * 18 + [('status', 8)]
 assert action(['F5'], allocated=1) == [('open',), ('read', 0x24f, 1)]
 assert any('buffers in use' in row for row in s.screen())
-for keys, direction in ((['F7'], 0), (['LSHIFT', 'F5'], 1)):
-    assert action(keys) == [('open',), ('read', 0x24f, 1),
-                            ('write', 0x0e, b'\x12\x00'), ('job', 0xb0, 4),
-                            ('poke', 0x770, direction), ('run', 0x300, 4, 0)]
+# F7/F6 half-step and stay; the first step parks on track 18 and saves the parameters.
+assert action(['F7']) == [('open',), ('read', 0x24f, 1),
+                          ('write', 0x0e, b'\x12\x00'), ('job', 0xb0, 4),
+                          ('read', 0x770, 16), ('write', 0x770, b'\x00'), ('run', 0x300, 1, 0)]
+assert any('Half-step outward' in row and row.endswith('T17.5') for row in s.screen()), s.screen()
+assert action(['LSHIFT', 'F5']) == [('write', 0x770, b'\x01'), ('run', 0x300, 1, 0)]
+assert any('Half-step inward' in row and row.endswith('T18') for row in s.screen())
+action(['F7'])
+calls = action(['LSHIFT', 'F1'])           # the motor pulse keeps the head where it is
+assert not any(c[0] == 'write' and len(c[2]) == 16 for c in calls) and ('job', 0xc0, 4) not in calls
+calls = action(['F1'])                      # a bump first restores and recalibrates
+assert calls[0][0:2] == ('write', 0x770) and len(calls[0][2]) == 16, calls
+assert calls[1] == ('job', 0xc0, 4) and calls[-1] == ('job', 0xc0, 4), calls
+assert any('Recalibrating head' in row for row in s.screen())
 assert action(['F7'], result=3) == [('open',), ('read', 0x24f, 1),
                                     ('write', 0x0e, b'\x12\x00'), ('job', 0xb0, 4)]
 assert any('Track 18 seek failed: job $03' in row for row in s.screen())
 assert any('Check for a readable disk' in row for row in s.screen())
-assert s.m.m[lbl['mech_result']] == 2
-action(['F7'], result=8)
-assert s.m.m[lbl['mech_result']] == 4
 assert action(['LSHIFT', 'F1']) == [('open',), ('read', 0x24f, 1),
                                      ('poke', 0x770, 2), ('run', 0x300, 4, 0)]
 assert action(['F7'], allocated=1) == [('open',), ('read', 0x24f, 1)]
 action(['LSHIFT', 'F1'])
 assert any('Motor pulse' in row for row in s.screen())
 action(['F7'])
-assert any('Half-step outward and return' in row for row in s.screen())
-action(['LSHIFT', 'F5'])
-assert any('Half-step inward and return' in row for row in s.screen())
+assert any('Half-step outward' in row for row in s.screen())
+action(['F1'])
 s.m.m[lbl['found']] = 15
 before = s.screen()[:23]
 for key, unit in (('9', 9), ('0', 10), ('1', 11), ('8', 8)):
@@ -236,19 +242,6 @@ assert s.m.m[lbl['drv_dev']] == 8
 s.m.m[lbl['found']] = 3
 s.down = set()
 s.run_cycles(20_000)
-s.m.m[lbl['testkey']] = ord('M')
-s.run_until(lbl['manual_prompt'], limit=s.m.cycles + 5_000_000)
-assert any('Manual Half-Track Exerciser' in row for row in s.screen()), s.screen()
-s.m.m[lbl['testkey']] = ord('9')
-s.m.step()
-s.run_until(lbl['manual_prompt'], limit=s.m.cycles + 5_000_000)
-assert s.m.m[lbl['drv_dev']] == 9
-s.m.m[lbl['testkey']] = ord('8')
-s.m.step()
-s.run_until(lbl['manual_prompt'], limit=s.m.cycles + 5_000_000)
-s.m.m[lbl['testkey']] = ord('Q')
-s.m.step()
-s.run_until(lbl['head_loop'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('K')
 s.run_until(lbl['reverse_done'], limit=s.m.cycles + 50_000_000)
 s.run_until(lbl['head_loop'], limit=s.m.cycles + 5_000_000)
@@ -899,14 +892,11 @@ s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 # A drive change while confirming restarts the warning and resets geometry.
 s.m.m[lbl['testkey']] = ord('F')
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
-s.m.m[lbl['testkey']] = ord('B')
-s.m.step()
-s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('9')
 s.m.step()
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
-assert any('Verify tracks 1-35' in r for r in s.screen()), s.screen()
+assert any(r == ' Y  35 tracks' for r in s.screen()), s.screen()
 s.m.m[lbl['testkey']] = ord('8')
 s.m.step()
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
@@ -919,11 +909,8 @@ def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
     s.m.m[lbl['testkey']] = ord('F')
     s.m.step()
     s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
-    if two_sided:
-        s.m.m[lbl['testkey']] = ord('B')
-        s.m.step()
-        s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
-        assert any('Verify tracks 1-70' in row for row in s.screen())
+    if two_sided and answer == ord('Y'):
+        answer = ord('B')
     s.m.m[lbl['testkey']] = answer
     calls = []
     header = None
@@ -983,7 +970,8 @@ assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
 expected = [(t, sec) for t in range(1, 36)
             for sec in range(21 if t <= 17 else 19 if t <= 24 else 18 if t <= 30 else 17)]
 assert jobs == [(header, job) for header in expected for job in (0x80, 0x90, 0xa0)]
-assert any('Tracks 1-35 verified' in r for r in s.screen()), s.screen()
+assert any('every sector verified' in r for r in s.screen()), s.screen()
+assert any(r.startswith(' 1 OK') for r in s.screen()) and any('35 OK' in r for r in s.screen()), s.screen()
 print('PASS confirmed format reads, writes and verifies all 683 sectors')
 
 s.m.m[lbl['testkey']] = 0x20
@@ -995,7 +983,7 @@ expected = [(t, sec) for t in range(1, 71)
                              18 if (t - 1) % 35 + 1 <= 30 else 17)]
 assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
 assert jobs == [(header, job) for header in expected for job in (0x80, 0x90, 0xa0)]
-assert any('Tracks 1-70 verified' in r for r in s.screen())
+assert any('every sector verified' in r for r in s.screen()) and any('70 OK' in r for r in s.screen()), s.screen()
 print('PASS confirmed two-sided format verifies all 1366 sectors')
 
 for status, allocated, fail_job, expected_text in (
@@ -1020,7 +1008,7 @@ s.m.m[lbl['testkey']] = 0x20
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 calls, jobs = format_test(ord('Y'), two_sided=True, fail_job=((36, 0), 0xa0))
 assert jobs[-1] == ((36, 0), 0xa0)
-assert any('T36 S0 verify job error $08' in row for row in s.screen())
+assert any('T36 S0 verify job error $08' in row for row in s.screen()) and any('36 !!' in row for row in s.screen()), s.screen()
 print('PASS two-sided verification stops on side-2 errors')
 
 s.m.m[lbl['testkey']] = 0x20
@@ -1028,7 +1016,7 @@ s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 calls, jobs = format_test(ord('Y'), cancel_after=3)
 assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
 assert jobs == [((1, 0), code) for code in (0x80, 0x90, 0xa0)]
-assert 'Verification cancelled' in ' '.join(s.screen()), s.screen()
+assert 'Stopped; the disk is formatted' in ' '.join(s.screen()), s.screen()
 print('PASS format verification cancellation after a complete sector')
 
 s.m.m[lbl['testkey']] = 0x20
@@ -1611,7 +1599,7 @@ if True:  # the remaining checks cover the overlay-based screens
         fast_key(ord('Q'), 'menu_wait')
 
     fast_entry(b'TEST', b'AB')
-    assert any('All data on disk will be erased' in row for row in s.screen())
+    assert any('Formats the whole disk; erases all.' in row for row in s.screen())
     fast_key(ord('N'), 'menu_wait')
     fast_entry(b'LONGNAMEABCDEFGHIJKLMNOP', b'ID')
     s.m.m[lbl['testkey']] = ord('Y')
@@ -1619,12 +1607,13 @@ if True:  # the remaining checks cover the overlay-based screens
     calls = run_disk_tool({lbl['fast_wait']})
     assert calls == [('open', 8), ('read', 0x24f, 1),
                      ('command', 8, b'N:LONGNAMEABCDEFGH,ID'), ('status', 120)], calls
-    assert any('DOS status: 00, OK' in row for row in s.screen())
+    assert any(row.startswith(' Formatting') and row.endswith('OK') for row in s.screen()), s.screen()
     fast_key(ord('Q'), 'menu_wait')
 
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
     assert any('Quick Format' in row for row in s.screen())
+    assert any('Erases all files on a formatted disk.' in row for row in s.screen())
     for key in b'QUICK':
         fast_key(key, 'fast_name_loop')
     fast_key(13, 'fast_confirm')
@@ -1636,7 +1625,7 @@ if True:  # the remaining checks cover the overlay-based screens
 
     for options, expected, last_call in (
         ({'allocated': 1}, 'buffers in use', ('read', 0x24f, 1)),
-        ({'status': b'26, WRITE PROTECT ON,00,00\0'}, 'Format failed: 26, WRITE', ('status', 120)),
+        ({'status': b'26, WRITE PROTECT ON,00,00\0'}, 'DOS status: 26, WRITE', ('status', 120)),
         ({'failure': 'command'}, 'Communication failed', ('command', 8, b'N:TEST,ID')),
         ({'failure': 'status'}, 'Communication failed', ('status', 120)),
         ({'failure': 'read'}, 'Communication failed', ('read', 0x24f, 1)),
@@ -1748,7 +1737,7 @@ if True:  # the remaining checks cover the overlay-based screens
     align_start()
     assert s.screen()[0] == 'Alignment Check' and s.screen()[1].startswith('Tr Rd On%  Btw%     Tr Rd On%  Btw%')
     assert not any('known-good' in r or 'Success does not prove' in r for r in s.screen())
-    assert any('H detail  S reads' in r for r in s.screen()), s.screen()
+    assert any(' S reads  other key exits' in r for r in s.screen()), s.screen()
     assert cell(2)[0] == fmt(2, None, None, None) and cell(35)[0] == fmt(35, None, None, None), (cell(2), cell(35))
     assert cell(1)[0] == fmt(1, 1, 87, 50), cell(1)
     s.m.m[lbl['testkey']] = ord('S')
@@ -1795,40 +1784,6 @@ if True:  # the remaining checks cover the overlay-based screens
     s.m.m[lbl['found']] |= 1
     print('PASS reference disk assessment, two passes, paging, cancellation and errors')
 
-    for key, track_number, count in ((ord('A'), 2, 21), (ord('B'), 18, 19),
-                                      (ord('C'), 34, 17)):
-        align_start()
-        s.m.m[lbl['testkey']] = ord('H')
-        s.run_until(lbl['alignment_half_keys'], limit=s.m.cycles + 5_000_000)
-        s.m.m[lbl['testkey']] = key
-        s.m.step()
-        calls = run_disk_tool({lbl['alignment_half_wait']})
-        assert ('write', 6, bytes((track_number, 0))) in calls, calls
-        assert ('write', 0x770, bytes((count, track_number, ord('I'), ord('D')))) in calls, calls
-        assert calls[-1] == ('run', 0x400, 40, 29,
-                             open(os.path.join(ROOT, 'build/align.bin'), 'rb').read()), calls[-1]
-        assert any('Center 7/8  timeout $00' in r for r in s.screen()), s.screen()
-        assert any('Out    2/3  timeout $01' in r for r in s.screen()), s.screen()
-        assert any('In     4/8  timeout $00' in r for r in s.screen()), s.screen()
-        s.m.m[lbl['testkey']] = ord('Q')
-        s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-
-    for options, message in (
-        ({'allocated': 1}, 'buffers in use'),
-        ({'status': b'74, DRIVE NOT READY,00,00\0'}, 'Disk initialization failed'),
-        ({'fail_track': 34}, 'Reference track read failed: job $03'),
-        ({'failure': 'run'}, 'Head state unknown; power-cycle drive'),
-    ):
-        align_start()
-        s.m.m[lbl['testkey']] = ord('H')
-        s.run_until(lbl['alignment_half_keys'], limit=s.m.cycles + 5_000_000)
-        s.m.m[lbl['testkey']] = ord('C')
-        s.m.step()
-        run_disk_tool({lbl['alignment_half_wait']}, **options)
-        assert any(message in row for row in s.screen()), s.screen()
-        s.m.m[lbl['testkey']] = ord('Q')
-        s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-    print('PASS half-track alignment menu, target, ID, timeout output and failures')
 
     # Full scan: every track is drawn first, then filled in; any key stops it.
     s.m.m[lbl['testkey']] = ord('A')

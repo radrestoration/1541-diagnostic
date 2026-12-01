@@ -15,7 +15,7 @@
 .include "../inc/drive.inc"
 
 .include "../inc/print.inc"
-.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_goto, vid_dec8, vid_clrline
+.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline
 .importzp vid_row, vid_col, vid_color, vid_top, vid_rev
 .import iec_init, iec_lines, iec_delay_ms
 .importzp iec_err, timer_bad
@@ -24,14 +24,14 @@
 .importzp drv_dev, drv_addr
 .importzp job_res
 .import drv_buf, drv_stat
-.import key_wait
+.import key_wait, f3_key
 .importzp testkey
 .import c64_ramtest
 .importzp ram_adr, ram_got, ram_exp
 .import fetch_track, sector_init, sector_data, sector_error
 .importzp track, sector
 .import sector_viewer, disk_scan, disk_scan_1571, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
-.import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_manual
+.import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
 .import speed_test
 .import pl_ciatest, pl_ciatest_end
 .importzp sector_state
@@ -69,9 +69,9 @@ ovl_pages: .res 1
 .export mode1571_loop, cia_wait, cia_selected, cia_active_prompt, cia_active_confirm, cia_active_wait
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
-.export head_unknown, head_unknown_comm, print_digit_hint
+.export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, buffers_ready_res
 .export cache_status, comm_fail, print_stat, buffers_ready, dos_result, tod_reset, select_return_wait, print_buffers_busy
-.export print_job_media_hint
+.export print_job_media_hint, print_tod
 .export drive_ramtest, drive_viatest, res_ok, nmi, run_baseline, sensors, bl_summary, rom_test
 .export easy_ram_ok, easy_load_overlay
 .export easy_load_fileoverlay, easy_load_speedoverlay
@@ -248,6 +248,7 @@ menu_wait:
         jmp menu
 :       cmp #'F'
         bne :+
+        jsr easy_load_overlay
         jsr slow_format
         jmp menu
 :       cmp #'7'
@@ -588,19 +589,11 @@ command_loop:
         jsr key_wait
         cmp #$86
         bne :+
-        jsr key_wait
-        cmp #'8'
-        beq @literal
-        cmp #'9'
-        beq @literal
-        cmp #'0'
-        beq @literal
-        cmp #'1'
-        beq @literal
+        jsr f3_key
         cmp #$03
-        bne command_loop
-        jmp command_exit
-@literal:
+        jeq command_exit
+        cmp #0
+        jeq command_loop
         jmp @append
 :
         jsr select_drive_key
@@ -796,17 +789,7 @@ sel_present:
 
 ; print the cached status line of the selected drive
 print_cached:
-        ldx drv_dev
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        lda stoff,x
-        tax
+        jsr cache_slot
         ldy #0
 :       lda stcache,x
         beq @e
@@ -819,12 +802,7 @@ print_cached:
 
 ; copy drv_stat into the cache slot of drive drv_dev
 cache_status:
-        lda drv_dev
-        sec
-        sbc #8
-        tax
-        lda stoff,x
-        tax
+        jsr cache_slot
         ldy #0
 :       lda drv_stat,y
         sta stcache,x
@@ -838,6 +816,13 @@ cache_status:
 @e:     jmp draw_footer
 
 stoff:  .byte 0,40,80,120
+
+; X = offset of drive drv_dev's slot in stcache.
+cache_slot:
+        ldx drv_dev
+        lda stoff-8,x
+        tax
+        rts
 
 bits:   .byte 1,2,4,8
 
@@ -906,17 +891,7 @@ probe_all:
         sta drv_dev
 @n:     jsr sel_present
         bne @read
-        ldx drv_dev             ; absent: empty the slot
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        dex
-        lda stoff,x
-        tax
+        jsr cache_slot          ; absent: empty the slot
         lda #0
         sta stcache,x
         jmp @next
@@ -966,16 +941,29 @@ tod_reset:
         sta $DC08               ; tenths: starts it running
         rts
 
+; mm:ss.t of the TOD clock, then the line ends (file performance test).
+print_tod:
+        jsr print_mmss
+        lda #'.'
+        jsr vid_putc
+        lda $DC08               ; tenths: releases the latch
+        and #$0F
+        ora #'0'
+        jsr vid_putc
+        jmp vid_bol             ; a time in the last columns has already wrapped
+; mm:ss of the TOD clock.
 print_elapsed:
+        jsr print_mmss
+        lda $DC08               ; tenths: releases the latch
+        rts
+print_mmss:
         lda $DC0B               ; reading hours latches the time
         lda $DC0A
         jsr vid_hex             ; minutes (BCD)
         lda #':'
         jsr vid_putc
         lda $DC09
-        jsr vid_hex             ; seconds (BCD)
-        lda $DC08               ; tenths: releases the latch
-        rts
+        jmp vid_hex             ; seconds (BCD)
 
 ; called from long waits: one dot per call, as a sign of life
 ui_tick:
@@ -1505,15 +1493,25 @@ run_head_exerciser:
         PRINTLN " F3  Seek track 18 (needs disk)"
         PRINTLN " F4  Seek track 35 (needs disk)"
         PRINTLN " F5  Pulse LED"
-        PRINTLN " F6  Half-step inward and return"
-        PRINTLN " F7  Half-step outward and return"
+        PRINTLN " F6  Half-step inward (stays there)"
+        PRINTLN " F7  Half-step outward (stays there)"
         PRINTLN " K   Reverse knock (mechanical stress)"
-        PRINTLN " M   Manual half-track stepping"
         jsr vid_nl
         PRINTLN {" Any ", X_EXITS}
 head_loop:
         jsr key_wait
-        jsr select_drive_key
+        ldx step_active         ; keys that move the head through DOS, change
+        beq @keys               ; drive or leave first put a half-stepped head back
+        ldx #3
+:       cmp step_keys,x
+        beq @keys
+        dex
+        bpl :-
+        pha
+        jsr easy_load_fileoverlay
+        jsr head_step_done
+        pla
+@keys:  jsr select_drive_key
         bcc :+
         jsr draw_footer
         jmp head_loop
@@ -1547,12 +1545,14 @@ head_loop:
 :       cmp #$88
         bne :+
         lda #0
-        jsr head_mech
-        jmp head_loop
+        beq @step
 :       cmp #$8B
         bne :+
         lda #1
-        jsr head_mech
+@step:  pha
+        jsr easy_load_fileoverlay
+        pla
+        jsr head_step
         jmp head_loop
 :       cmp #$89
         bne :+
@@ -1564,12 +1564,9 @@ head_loop:
         jsr easy_load_fileoverlay
         jsr reverse_knock
         jmp head_loop
-:       cmp #'M'
-        bne :+
-        jsr easy_load_fileoverlay
-        jsr head_manual
-        jmp run_head_exerciser
 :       rts
+; F2, F5, F6, F7: motor pulse, LED and half-steps keep the head where it is.
+step_keys: .byte $89, $87, $8B, $88
 
 head_mech:
         sta mech_action
@@ -1876,12 +1873,7 @@ rom_test:
         COLOR C_WHITE
         jsr print_rom_name
         jsr vid_nl
-        PRINTC C_GREY, "  Blocks OK: "
-        lda best_cnt
-        jsr vid_dec8
-        PRINT "/8   map "
-        jsr print_map
-        jsr vid_nl
+        jsr print_blocks
         PRINTLNC C_GREY, "  (2K blocks from $C000; # = differs)"
         PRINTLN "  Few bad = damaged ROM; all bad ="
         PRINTLN "  other version / JiffyDOS / clone."
@@ -1914,6 +1906,14 @@ rom_test:
         PRINTLNC C_YELL, "  (this drive type is not supported yet)"
 @sup:   rts
 
+print_blocks:
+        PRINTC C_GREY, "  Blocks OK: "
+        lda best_cnt
+        jsr vid_dec8
+        PRINT "/8   map "
+        jsr print_map
+        jmp vid_nl
+
 ; lower half must match the same image the upper half identified.
 ; C=0 if fine; C=1 (after printing) if not.
 match_rom_lower:
@@ -1930,12 +1930,7 @@ match_rom_lower:
         rts
 @bad:   jsr res_fail
         PRINTLNC C_RED, "  Upper ROM half OK, lower half bad"
-        PRINTC C_GREY, "  Blocks OK: "
-        lda best_cnt
-        jsr vid_dec8
-        PRINT "/8   map "
-        jsr print_map
-        jsr vid_nl
+        jsr print_blocks
         sec
         rts
 

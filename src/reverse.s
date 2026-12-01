@@ -3,7 +3,7 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
-.import comm_fail, buffers_ready, head_unknown_comm
+.import comm_fail, buffers_ready_res, head_unknown_comm
 .import params_save, recalibrate, param_save
 .import print_job_media_hint
 .import vid_pstr, vid_nl, vid_hex
@@ -15,35 +15,37 @@
 
 .segment "FILEOVERLAY"
 reverse_knock:
-        PRINTLNC C_GREY, " Reverse knock: seeking track 35."
-        jsr buffers_ready
+        PRINTC C_GREY, " Reverse knock: moving head"
+        jsr buffers_ready_res   ; "Fail" and why, if the drive is busy or silent
         jcs reverse_done
-        ldx #<seek_header
+        ldx #<seek_header       ; the waits below add dots to this line
         ldy #>seek_header
         jsr drv_seek
-        jcs @comm
+        bcs @comm
         lda job_res
         cmp #1
         beq @run
-        PRINT " Track 35 seek failed: job $"
+        jsr vid_nl
+        PRINTC C_RED, " Track 35 seek failed: job $"
         lda job_res
         jsr vid_hex
         jsr vid_nl
         lda job_res
-        jsr print_job_media_hint
-        jmp reverse_done
+        jmp print_job_media_hint
 @run:   jsr params_save
-        jcs @comm
-        PRINTLN " Moving head; do not address drive."
+        bcs @comm
         DRV_RUN payload, payload_end, DRV_CODE, 4, 0
-        jcs head_unknown_comm
+        bcs @lost
         DRV_WRITE param_save, DRV_PARAM, 16
-        jcs head_unknown_comm
-        jsr recalibrate
+        bcs @lost
+        jsr recalibrate         ; ends the line
         bcs reverse_done
-        PRINTLN " Finished; head recalibrated."
+        PRINTLNC C_GREY, " Finished."
         rts
-@comm:  jsr comm_fail
+@lost:  jsr vid_nl
+        jmp head_unknown_comm
+@comm:  jsr vid_nl
+        jmp comm_fail
 reverse_done:
         rts
 

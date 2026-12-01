@@ -90,7 +90,7 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 - **Leaving a page:** any key that is not one of the page's commands exits it (or
   cancels a test that is running). A page that ends says *Select drive or any other key
   to return to menu*. Destructive tools need an explicit **Y**; any other key cancels.
-  Text entry (format name, DOS command, manual stepping) keeps STOP as its exit.
+  Text entry (format name, DOS command) keeps STOP as its exit.
 - **Function keys:** the C64's F2/F4/F6/F8 are Shift+F1/F3/F5/F7; the head exerciser
   lists them by their F-number.
 - Results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
@@ -134,10 +134,11 @@ observe it); the raw write-protect and sync sensor bits.
 the sensors. Every failure counts, since a readable disk is expected.
 
 **Head exerciser (H).** F1 bump, F2 motor pulse, F3/F4 seek track 18/35, F5 LED
-pulse, F6 and F7 half-step in/out and return, **K** reverse knock (seeks track 35, steps
-inward against the stop 20 times, has DOS recalibrate: it deliberately stresses the
-mechanism and runs without confirmation), **M** manual half-track stepping (F1/F3
-step, F5/F7 motor, any other key recalibrates and leaves). Switching drives updates the footer
+pulse, F6 and F7 half-step in/out and leave the head there (the first step parks it on
+track 18 through DOS, so it needs a readable disk; the position is shown as T17.5 and so
+on; any key other than F2/F5/F6/F7 has DOS recalibrate first), **K** reverse knock (seeks
+track 35, steps inward against the stop 20 times, has DOS recalibrate: it deliberately
+stresses the mechanism and runs without confirmation). Switching drives updates the footer
 without redrawing the page.
 
 **Speed test (S).** Shows the speed straight away and keeps measuring until a key is
@@ -163,9 +164,7 @@ each row in as it is read; any key stops it. *Rd* is the track whose header was
 actually read (green when it matches); *On%* is valid headers among candidate headers
 at the track centre; *Btw%* the same half a track inward (best near 0; nothing
 readable there counts as 0). `*` marks a capture timeout at the centre, `-` no
-candidates. Afterwards **H** gives a detailed centre / out /
-in comparison on tracks 2, 18 and 34 and **S** a two-pass DOS read check of every
-sector. These are observations, not calibrated alignment limits; the colours are
+candidates. Afterwards **S** runs a two-pass DOS read check of every sector. These are observations, not calibrated alignment limits; the colours are
 display thresholds. Read errors can have causes other than alignment.
 
 **Disk tools.** *V* views all 256 bytes of a sector (T/U track, S/A sector, N/P page,
@@ -178,8 +177,9 @@ channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` fre
 side commands (A-D).
 
 **Destructive tools.** *Q* is a DOS quick format (`N:name` without an ID): it clears the BAM and directory of an already formatted disk and fails otherwise. *K*, not listed in the menu, is a full DOS format with an editable name and ID. *F* is a slow
-format: DOS format, then reads, rewrites and verifies every sector (683 or 1366),
-stopping on the first failure. *L* is DOS validate. *W* writes a 1,024-byte file
+format: DOS format, then reads, rewrites and verifies every sector, **Y** for 35 tracks
+(683 sectors) or **B** for 70 (1366, 1571). The verify shows the error scan's track grid,
+each track turning OK as it passes; it stops on the first failure (marked `!!`). *L* is DOS validate. *W* writes a 1,024-byte file
 (`DIAG-PERF`), reads it back, verifies it and scratches it (the scratch removes every
 file with that exact name), optionally after formatting first (`F`), then times DOS
 reads on tracks 1 and 35. *C* sends any DOS command you type (up to 32 characters; F3
@@ -217,7 +217,7 @@ success, and VICE cannot inject faults.
 | Baseline B | yes | yes | run; a "Drive DOS" check reported FAIL on a good drive, cause unknown |
 | Baseline R | yes | yes | not reported |
 | Head bump, seeks | yes | yes | bump OK without a disk; seeks fail as expected without one |
-| Half-steps, motor pulse, LED | yes | manual stepping yes | not reported |
+| Half-steps, motor pulse, LED | yes | no (half-steps changed) | not reported |
 | Reverse knock | yes | no | no |
 | Speed test | yes | yes (270, 300, 314 RPM) | no |
 | Alignment table | yes | all 35 tracks read | no |
@@ -255,9 +255,7 @@ Not yet implemented:
 
 Decided but waiting:
 
-7. **Head exerciser tidy-up.** Drop the separate manual half-step page and use F6/F7
-   for in/out half-steps without the return on the main page. Deferred by the user.
-8. **UI pass** after real-hardware use: wording, key layout and workflow ordering.
+7. **UI pass** after real-hardware use: wording, key layout and workflow ordering.
 
 To validate on hardware (everything marked "no" above), in this order: baseline B and R
 on a good drive with a disk, speed test, alignment, then the same on the problem drive;
