@@ -216,10 +216,11 @@ one_pass = ([(35, s) for s in range(17)] + [(18, s) for s in range(2, 19)] +
             [(1, s) for s in range(21)])
 assert writes == one_pass * 3, writes[:5]
 assert any(row.startswith(' Pass 3 verify') and row.endswith('00:00.0') for row in rows), rows
-assert any('Stress test passed' in row for row in rows), rows
+assert any(row == ' Passed' for row in rows), rows
 writes.clear()
 _, _, _, _, rows = run(format_first=True, bad_data=(18, 4))
 assert any('Track 18 sector 4 data differs' in row for row in rows), rows
+assert ' Failed' in rows, rows
 assert writes == one_pass and not any('Pass 2' in row for row in rows), rows
 writes.clear()
 _, _, _, _, rows = run(format_first=True, outer_error=(35, 0))

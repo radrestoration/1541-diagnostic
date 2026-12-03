@@ -1481,6 +1481,9 @@ format_begin:
 
 format_track:
         jsr scan_mark
+        lda #39                 ; waits add no dots in the last column
+        ldx #22
+        jsr vid_goto
 format_sector:
         lda #$80
         sta format_job

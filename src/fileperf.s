@@ -413,18 +413,17 @@ fp_stress:
         PRINT " write"
         lda #$90
         jsr fp_tracks
-        jcs fileperf_wait
+        jcs fp_ended
         jsr fp_pass_label
         PRINT " verify"
         lda #$80
         jsr fp_tracks
-        jcs fileperf_wait
+        jcs fp_ended
         inc fp_pass
         lda fp_pass
         cmp #STRESS_PASSES+1
         bne @pass
-        PRINTLNC C_GREEN, " Stress test passed"
-        jmp fileperf_wait
+        jmp fp_passed
 
 fp_pass_label:
         lda #0                  ; over any dot left by the disk initialize
@@ -488,12 +487,12 @@ fp_tracks:
         clc
         rts
 @cancel:
-        jsr res_pos
-        PRINTLNC C_YELL, "Stopped"
+        jsr end_stopped
         sec
         rts
 @comm:  jsr fp_mark
         jsr comm_fail
+        jsr end_failed
         sec
         rts
 @failed:
@@ -505,11 +504,13 @@ fp_tracks:
         lda job_res
         jsr vid_hex
         jsr vid_nl
+        jsr end_failed
         sec
         rts
 @differs:
         jsr fp_where
         PRINTLN " data differs"
+        jsr end_failed
         sec
         rts
 fp_where:
