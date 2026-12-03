@@ -3,7 +3,7 @@
 .include "../inc/hw.inc"
 
 .export vid_init, vid_cls, vid_putc, vid_pstr, vid_bol, vid_hex, vid_nl, vid_goto, vid_clrline
-.export vid_dec8
+.export vid_dec8, vid_dot, vid_undot
 .exportzp vid_row, vid_col, vid_color, vid_top, vid_rev
 
 .segment "ZEROPAGE"
@@ -17,6 +17,9 @@ sp:        .res 2       ; scroll src
 dp:        .res 2       ; scroll dst
 tmp:       .res 1
 tmp2:      .res 1
+dot_n:     .res 1       ; progress dots on screen, 0 = none
+dot_row:   .res 1
+dot_col:   .res 1
 tmp3:      .res 1
 
 .segment "CODE"
@@ -38,6 +41,8 @@ vid_init:
         sta vid_rev
         ; fall through
 vid_cls:
+        lda #0
+        sta dot_n
         lda #<SCREEN
         sta dp
         lda #>SCREEN
@@ -103,6 +108,7 @@ vid_clrline:
         rts
 
 vid_nl:
+        jsr undot
         lda #0
         sta vid_col
         inc vid_row
@@ -167,8 +173,83 @@ scroll:
         sta p1
         rts
 
+; One progress dot at the cursor, never in the last two columns. Dots are
+; temporary: the next character or newline erases them. Preserves A.
+vid_dot:
+        pha
+        lda vid_col
+        cmp #38
+        bcs @r
+        lda dot_n
+        beq @first
+        clc
+        adc dot_col
+        cmp vid_col
+        bne @moved
+        lda dot_row
+        cmp vid_row
+        beq @put
+@moved: jsr undot
+@first: lda vid_col
+        sta dot_col
+        lda vid_row
+        sta dot_row
+@put:   lda dot_n
+        pha
+        lda #0
+        sta dot_n               ; so this dot does not erase the others
+        lda #'.'
+        jsr vid_putc
+        pla
+        clc
+        adc #1
+        sta dot_n
+@r:     pla
+        rts
+
+; Blank the progress dots; the cursor goes back if it is still just after them.
+; Preserves A, X, Y.
+vid_undot:
+undot:
+        pha
+        lda dot_n
+        beq @r
+        txa
+        pha
+        tya
+        pha
+        lda vid_row
+        pha
+        cmp dot_row
+        bne @blank
+        lda dot_col
+        clc
+        adc dot_n
+        cmp vid_col
+        bne @blank
+        lda dot_col
+        sta vid_col
+@blank: lda dot_row
+        sta vid_row
+        jsr calc_addr
+        ldy dot_col
+        lda #$20
+@l:     sta (dp),y
+        iny
+        dec dot_n
+        bne @l
+        pla
+        sta vid_row
+        pla
+        tay
+        pla
+        tax
+@r:     pla
+        rts
+
 ; print one ASCII char in A; $0D = newline. Preserves X,Y.
 vid_putc:
+        jsr undot
         sta tmp
         txa
         pha

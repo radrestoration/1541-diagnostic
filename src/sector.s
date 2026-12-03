@@ -916,7 +916,7 @@ fast_start:
         jcs fast_start
         rts
 :       PRINTLNC C_GREY, " Disk name DIAGNOSTIC"
-        PRINTLNC C_RED, " Y to start"
+        PRINTLNC C_WHITE, " Y to start"
         jsr print_quit_prompt
 fast_confirm:
         jsr key_wait
@@ -1433,9 +1433,9 @@ slow_format:
         jeq format_wait
         PRINTLNC C_RED, " Erases all data on the disk"
         PRINTLNC C_GREY, " DOS formats it, then every sector is"
-        PRINTLN2 " read back, track by track."
-        PRINTLNC C_RED, " Y to start, 35 tracks"
-        PRINTLNC C_RED, " B to start, 70 tracks (1571)"
+        PRINTLN " read back, track by track"
+        PRINTLNC C_WHITE, " Y to start, 35 tracks"
+        PRINTLN " B to start, 70 tracks (1571)"
         jsr print_quit_prompt
 format_confirm:
         jsr key_wait
@@ -1473,7 +1473,7 @@ format_begin:
         cmp #'0'
         jne format_dos_error
         jsr align_msgs
-        PRINT {" Reading every sector. ", X_STOPS, "."}
+        PRINT {" Reading every sector. ", X_STOPS}
         lda #1
         sta track
         lda #0
@@ -1558,9 +1558,9 @@ disk_validate:
         jmp validate_wait
 @warning:
         PRINTLNC C_RED, " Changes the disk"
-        PRINTLN " Unclosed files may be removed."
-        PRINTLN " Close all drive files first."
-        PRINTLNC C_GREY, " Y to start"
+        PRINTLNC C_GREY, " Unclosed files may be removed"
+        PRINTLN " Close all drive files first"
+        PRINTLNC C_WHITE, " Y to start"
         jsr print_quit_prompt
 validate_confirm:
         jsr key_wait
@@ -1770,6 +1770,9 @@ scan_report:
         lda badlo
         ora badhi
         bne :+
+        pla                     ; a stopped scan has not seen the whole disk
+        pha
+        bne @stop
         PRINTC C_GREEN, " No bad sectors"
         jmp @end
 :       PRINTC C_RED, " Bad: "
@@ -1788,7 +1791,7 @@ scan_report:
         lda scan_fj
         jsr vid_hex
 @end:   jsr vid_nl
-        pla
+@stop:  pla
         beq :+
         jsr end_stopped
         jmp scan_wait

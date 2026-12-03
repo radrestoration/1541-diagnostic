@@ -49,9 +49,9 @@ file_performance:
         PAGE "File Performance Test"
         PRINTLNC C_RED, " Writes and deletes DIAG-PERF"
         PRINTLNC C_GREY, " (1024 bytes; same-named files go too)"
-        PRINTLN " Also times DOS reads on tracks 1, 35."
-        PRINTLN " Do not remove the disk while it runs."
-        PRINTLN " Y to start    F for stress test"
+        PRINTLN " Also times DOS reads on tracks 1, 35"
+        PRINTLN " Do not remove the disk while it runs"
+        PRINTLNC C_WHITE, " Y to start    F for stress test"
         jsr print_quit_prompt
 fileperf_confirm:
         jsr key_wait
@@ -72,7 +72,12 @@ fileperf_confirm_start:
         jmp @titled
 :       PAGE "File Performance Test"
 @titled:
-        PRINTLNC2 C_GREY, {" Times in mm:ss.t. ", X_STOPS, " reads."}
+        lda fp_format
+        bne :+
+        PRINTLNC C_GREY, {" Times in mm:ss.t. ", X_STOPS, " reads"}
+        jmp @head
+:       PRINTLNC C_GREY, {" Times in mm:ss.t. ", X_STOPS, " passes"}
+@head:
         lda #0
         sta fp_channel
         sta fp_owned
@@ -531,9 +536,9 @@ fp_format_prompt:
         PAGE "Stress Test"
         PRINTLNC C_RED, " All data on this disk will be lost"
         PRINTLNC C_GREY, " Formats, writes and checks a 32 KB"
-        PRINTLN " file, then tracks 35, 18 and 1."
-        PRINTLN2 " Takes several minutes."
-        PRINTLN " Y to start"
+        PRINTLN " file, then tracks 35, 18 and 1"
+        PRINTLN " Takes several minutes"
+        PRINTLNC C_WHITE, " Y to start"
         jsr print_quit_prompt
 fileperf_format_confirm:
         jsr key_wait

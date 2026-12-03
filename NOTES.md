@@ -64,6 +64,10 @@ of date (menu footer, speed, scan).
   leaves buffer 3 flagged after a file write.
 
 **Open items and decisions waiting.**
+- To do (2026-12-03, user is first checking everything): DOS format (`K`) is not on the
+  main menu: list it (`Q/K/F  Quick/DOS/Slow format`) or drop it (quick format already
+  falls back to a full format). Finished pages still show `Y to start` above the result.
+  `make vice-test` not rerun since the text, ending and progress-dot changes.
 - 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
   `make rom16` / `make rom16-test`. All features (1571 included); `-D ROM16` only changes
   the loader and start-up. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000

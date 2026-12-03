@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- Progress dots are erased when the result prints.
+- Baseline ends with "Passed" or "Failed" like everything else; a stopped error scan no
+  longer says "No bad sectors".
+- Confirmation pages: red warning, grey explanation, white "Y to start". Trailing full stops
+  removed; menu entries "Disk error scan" and "Disk BAM" match their pages.
 - `make rom16`: 16 KB BASIC + KERNAL replacement build, same features as the cartridge.
 - Confirmation pages use one form ("Y to start") and a red warning line.
 - Tests and actions end with one line: Passed, Done (green), Failed (red, under the

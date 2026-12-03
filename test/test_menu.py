@@ -80,7 +80,7 @@ assert s.screen()[23] == 'Drive  08   09   10   11   Probe'
 assert not any('P  Probe' in row for row in s.screen())
 assert any('B  Baseline (no disk needed)' in row for row in s.screen())
 assert any('R  Baseline (disk required)' in row for row in s.screen())
-assert s.screen()[24] == 'No drive at selected unit.'
+assert s.screen()[24] == 'No drive at selected unit'
 print('--- menu reached after %d cycles' % s.m.cycles)
 print('\n'.join(r for r in s.screen() if r))
 assert any('B  Baseline (no disk needed)' in row for row in s.screen()), 'baseline menu entry scrolled off screen'
@@ -235,7 +235,7 @@ s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
 assert s.screen()[0] == 'Head Exerciser'
-assert s.screen()[24] == 'No drive at selected unit.'
+assert s.screen()[24] == 'No drive at selected unit'
 s.m.m[lbl['testkey']] = ord('8')
 s.run_until(lbl['head_loop'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
@@ -335,7 +335,7 @@ def disk_baseline(init=None, fetch=None, fmt=0x41):
 t, calls = disk_baseline()
 assert calls == ['init', ('fetch', 18, 0), ('seek', 18), ('seek', 35), ('seek', 1),
                  'half', 'sensors'], calls
-assert t.m.m[lbl['nfail']] == 0 and any('Baseline passed' in r for r in t.screen())
+assert t.m.m[lbl['nfail']] == 0 and any(' Passed' in r for r in t.screen())
 assert any('Baseline (Disk Required)' in r for r in t.screen())
 t, calls = disk_baseline(fmt=0x00)
 assert t.m.m[lbl['nfail']] == 1 and calls[-1] == 'sensors', calls
@@ -346,7 +346,7 @@ assert any('Disk initialization failed' in r for r in t.screen())
 t, calls = disk_baseline(fetch=2)
 assert calls == ['init', ('fetch', 18, 0)] and t.m.m[lbl['nfail']] == 1
 assert any('Read failed: job $05' in r for r in t.screen())
-assert any('Check(s) failed' in r for r in t.screen())
+assert any('check(s) failed' in r for r in t.screen())
 print('PASS disk baseline sequence, failures and summaries')
 
 # Sensor read failures must not be silently treated as a successful baseline.
@@ -406,9 +406,9 @@ for status, failed, summary in (
         assert any('Initial DOS status: ' + summary in row for row in t.screen()), t.screen()
 print('PASS baseline preserves initial DOS error and last status')
 
-for failures, skipped, message in ((0, 0, 'Baseline passed'),
-                                   (0, 1, 'Checks OK; some skipped'),
-                                   (1, 1, 'Check(s) failed')):
+for failures, skipped, message in ((0, 0, ' Passed'),
+                                   (0, 1, 'Some checks skipped'),
+                                   (1, 1, 'check(s) failed')):
     t = Sys()
     m = t.m
     m.m[lbl['nfail']] = failures

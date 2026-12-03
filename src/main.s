@@ -15,7 +15,7 @@
 .include "../inc/drive.inc"
 
 .include "../inc/print.inc"
-.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline
+.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline, vid_dot, vid_undot
 .importzp vid_row, vid_col, vid_color, vid_top, vid_rev
 .import iec_init, iec_lines, iec_delay_ms
 .importzp iec_err, timer_bad
@@ -149,8 +149,8 @@ start:
         jsr iec_delay_ms
         lda timer_bad
         beq :+
-        PRINTLNC C_RED, " CIA1 timer B does not count."
-        PRINTLN " Drive timing unreliable."
+        PRINTLNC C_RED, " CIA1 timer B does not count"
+        PRINTLN " Drive timing unreliable"
         COLOR C_GREY
 :
         lda #24                 ; ~6 s: a drive powered up with the C64
@@ -167,12 +167,12 @@ draw_menu:
         PRINTLN " H  Head exerciser"
         PRINTLN " S  Speed test"
         PRINTLN " V  Sector viewer"
-        PRINTLN " E  Scan disk for errors"
+        PRINTLN " E  Disk error scan"
         PRINTLN " T  Timed disk read"
         PRINTLN " D  Directory"
         PRINTLN " A  Alignment check"
         PRINTLN " W  File performance test"
-        PRINTLN " M  Show disk BAM"
+        PRINTLN " M  Disk BAM"
         PRINTLN " Q/F  Quick/Slow format"
         PRINTLN " L  Validate disk (destructive)"
         PRINTLN " C  Send DOS command"
@@ -314,7 +314,7 @@ mode1571:
         jcs mode1571
         rts
 @present:
-        PRINTLNC C_YELL, " 1571 ONLY. Close all drive files."
+        PRINTLNC C_RED, " 1571 ONLY. Close all drive files"
         PRINTLNC C_GREY, " A  1571 mode (two-sided)"
         PRINTLN " B  1541-compatible mode"
         PRINTLN " C  Select side 0 (1541 mode)"
@@ -479,8 +479,8 @@ cia_diagnostic:
         jsr vid_nl
         PRINTLNC C_GREY, " B: A = A underflow, +CNT = CNT high."
         PRINTLN " Bit 0: timer enabled. Values sampled"
-        PRINTLN " ~31k CPU cycles apart; read-only."
-        PRINTLN " Stopped or unchanged is inconclusive."
+        PRINTLN " ~31k CPU cycles apart; read-only"
+        PRINTLN " Stopped or unchanged is inconclusive"
         jsr end_done
         jmp cia_active_prompt
 
@@ -512,11 +512,12 @@ cia_timer_summary:
         PRINT "control changed"
         rts
 cia_unsupported:
-        PRINTLNC C_YELL, " Unknown or unsupported ROM."
-        PRINTLN " Full 6526 check skipped (incl. 1571CR)."
+        PRINTLNC C_YELL, " Unknown or unsupported ROM"
+        PRINTLN " Full 6526 check skipped (incl. 1571CR)"
+        jsr end_stopped
         jmp cia_wait
 cia_active_prompt:
-        PRINTLNC C_GREY, " T for active timer test"
+        PRINTLNC C_WHITE, " T for active timer test"
         jsr print_quit_prompt
 @key:   jsr key_wait
         jsr select_drive_key
@@ -526,10 +527,10 @@ cia_active_prompt:
         cmp #'T'
         bne @key
         jsr draw_screen
-        PRINTLNC C_YELL, "Active CIA Timer Test"
-        PRINTLN " Alters timers and interrupt masks."
-        PRINTLN " Power-cycle drive after test."
-        PRINTLN " Y to start"
+        PRINTLNC C_WHITE, "Active CIA Timer Test"
+        PRINTLNC C_RED, " Alters timers and interrupt masks"
+        PRINTLNC C_GREY, " Power-cycle drive after test"
+        PRINTLNC C_WHITE, " Y to start"
         jsr print_quit_prompt
 cia_active_confirm:
         jsr key_wait
@@ -553,14 +554,14 @@ cia_active_confirm:
         jsr vid_hex
         jsr vid_nl
         PRINTLN " 1 A count, 2 A timeout,"
-        PRINTLN " 4 B count, 8 B timeout."
+        PRINTLN " 4 B count, 8 B timeout"
         PRINT " Control failure bits: $"
         lda drv_buf+2
         jsr vid_hex
         jsr vid_nl
         PRINTLN " 1/2 A/B IRQ status, 4/8 stop,"
-        PRINTLN " 10/20 A/B flag clear (hex)."
-        PRINTLN " 40 B cascade, 80 mask (hex)."
+        PRINTLN " 10/20 A/B flag clear (hex)"
+        PRINTLN " 40 B cascade, 80 mask (hex)"
         lda drv_buf+1
         ora drv_buf+2
         bne :+
@@ -605,7 +606,7 @@ command_draw:
         jsr command_title
         PRINTLNC C_RED, " Commands can change or erase a disk"
         PRINTLNC C_GREY, " Type command; RETURN sends; STOP exits"
-        PRINTLN " DEL edits; SHIFT for symbols."
+        PRINTLN " DEL edits; SHIFT for symbols"
         jsr print_digit_hint
         PRINT " >"
         ldx #0
@@ -658,7 +659,7 @@ command_loop:
         lda command_len
         beq command_loop
         jsr vid_nl
-        PRINTLNC C_YELL, " Y to send    N to edit"
+        PRINTLNC C_WHITE, " Y to send    N to edit"
         jsr print_quit_prompt
 command_confirm:
         jsr key_wait
@@ -712,6 +713,7 @@ draw_screen:
 
 ; Preserve content cursor and colors while updating the fixed footer.
 draw_footer:
+        jsr vid_undot           ; while the cursor is still after them
         lda vid_row
         pha
         lda vid_col
@@ -794,7 +796,7 @@ draw_footer:
 @scanned:
         jsr sel_present
         bne :+
-        PRINTC C_RED, "No drive at selected unit."
+        PRINTC C_RED, "No drive at selected unit"
         jmp @st
 :
         COLOR C_GREY
@@ -965,7 +967,7 @@ select_first:
 @r:     rts
 
 ; ---------------------------------------------------------------------------
-; elapsed-time clock (CIA1 time-of-day) and a progress dot
+; elapsed-time clock (CIA1 time-of-day)
 tod_reset:
         lda #0
         sta $DC0F               ; TOD, not alarm, on writes
@@ -999,16 +1001,8 @@ print_mmss:
         lda $DC09
         jmp vid_hex             ; seconds (BCD)
 
-; called from long waits: one dot per call, as a sign of life
-ui_tick:
-        pha
-        lda vid_col
-        cmp #38
-        bcs @r
-        lda #'.'
-        jsr vid_putc
-@r:     pla
-        rts
+; ui_tick: called from long waits, one dot per call as a sign of life
+ui_tick = vid_dot
 
 ; ---------------------------------------------------------------------------
 ; Baseline tests (B: no disk needed, R: disk required). Each check prints a
@@ -1164,21 +1158,20 @@ bl_summary:
         jsr vid_nl
 :
         PRINTC C_GREY, " Took "
-        jsr print_elapsed
-        jsr vid_nl
+        jsr print_tod
         lda nfail
         bne :+
         lda baseline_skipped
         beq @passed
-        PRINTLNC C_YELL, " Checks OK; some skipped"
-        jmp bl_wait
+        PRINTLNC C_YELL, " Some checks skipped"
 @passed:
-        PRINTLNC C_GREEN, " Baseline passed"
+        jsr end_passed
         jmp bl_wait
 :       PRINTC C_RED, " "
         lda nfail
         jsr vid_dec8
-        PRINTLN " Check(s) failed"
+        PRINTLN " check(s) failed"
+        jsr end_failed
 bl_wait:
         jsr select_return_wait
         bcc @r
@@ -1354,7 +1347,7 @@ head_unknown:
 
 ; Text-entry pages: the drive-selection digits are also ordinary characters.
 print_digit_hint:
-        PRINTLN " F3 then 8/9/0/1 types that digit."
+        PRINTLN " F3 then 8/9/0/1 types that digit"
         rts
 
 print_buffers_busy:
@@ -1745,11 +1738,11 @@ head_mech:
         COLOR C_GREY
         lda mech_action
         bne :+
-        PRINT " Half-step outward and return"
+        PRINT " Half-step out and return"
         jmp @named
 :       cmp #1
         bne :+
-        PRINT " Half-step inward and return"
+        PRINT " Half-step in and return"
         jmp @named
 :       PRINT " Motor pulse"
 @named: jsr buffers_ready_res
@@ -2046,7 +2039,7 @@ rom_test:
         jsr print_blocks
         PRINTLNC C_GREY, "  (2K blocks from $C000; # = differs)"
         PRINTLN "  Few bad = damaged ROM; all bad ="
-        PRINTLN "  other version / JiffyDOS / clone."
+        PRINTLN "  other version / JiffyDOS / clone"
         rts
 @upper_ok:
         jsr rom_flags
