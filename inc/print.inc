@@ -5,8 +5,8 @@
 ;   PRINTC c, "text"      PRINTLNC c, "text"    (set colour c first)
 ;   PRINTLN2 / PRINTLNC2  end with a blank line (two newlines)
 ;   PAGE "title"          new page (draw_screen) with a white title line
-; A byte X_EXITS or X_STOPS in a string prints that common phrase; strings with one
-; need braces, e.g. PRINTLN {" Y starts; ", X_EXITS}.
+; A byte X_STOPS in a string prints that common phrase; strings with one
+; need braces, e.g. PRINT {" ", X_STOPS}.
 .macro PRINT s
         jsr vid_pstr
         .byte s, 0
@@ -35,8 +35,7 @@
         jsr page_title
         .byte s, 10, 0
 .endmacro
-X_EXITS = 1                     ; "other key exits"
-X_STOPS = 2                     ; "Any key stops"
+X_STOPS = 1                     ; "Any key stops"
 .macro COLOR c
         lda #c
         sta vid_color

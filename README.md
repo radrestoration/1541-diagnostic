@@ -87,13 +87,14 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
   is waiting for a key. Each unit (08-11) sits on a background: green if the drive answered the probe, dark grey if not. The key digit is brighter, and yellow on the selected drive. `Probe` always has a light grey background. The menu is drawn first, so you see *Scanning units 8-11* and the drives light up as they answer.
   **P** (main menu) probes the four units again. While a probe runs, row 24 shows
   *Scanning units 8-11* (drives light up as they answer); the selected drive's status appears when it is done.
-- **Leaving a page:** any key that is not one of the page's commands exits it (or
-  cancels a test that is running). A page that ends says *Select drive or any other key
-  to return to menu*. Destructive tools need an explicit **Y**; any other key cancels.
-  Text entry (format name, DOS command) keeps STOP as its exit.
+- **Leaving a page:** the third line from the bottom says what to do. A finished page:
+  **Q** exits, **Space** runs it again; a drive key only changes the drive. A page with
+  its own keys: **Q** exits. Destructive tools act only on **Y**. While a test runs, any
+  key stops it. The DOS command console's entry line keeps STOP as its exit.
 - **Function keys:** the C64's F2/F4/F6/F8 are Shift+F1/F3/F5/F7; the head exerciser
   lists them by their F-number.
-- Results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
+- A test or action ends with one line: **Passed**, **Done**, **Failed** or **Stopped**.
+- Step results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
   was sent but only an observer can tell whether the drive did it (LED, head, motor).
 - Errors keep the drive's own codes (DOS status, job result `$xx`, IEC error) and add
   a hint; a read error is not assumed to mean "no disk".
@@ -143,7 +144,7 @@ without redrawing the page.
 
 **Speed test (S).** Shows the speed straight away and keeps measuring until a key is
 pressed: the latest reading in RPM (green within the limits, red outside, grey if too
-slow to trust) with a bar against the limits, then the average, minimum and maximum of
+slow to trust), then the average, minimum and maximum of
 the last ten readings, the number of turns, and a verdict from the third reading on:
 Speed OK, Too slow, Too fast, Unstable, too few revolutions or only slow readings. The
 motor is not stopped first, so a drive that is still spinning up shows its low readings
@@ -155,7 +156,8 @@ parks the head on track 18; if it cannot read the disk the test goes on and the 
 shows what DOS reported, so a read problem is not mistaken for a speed problem). While
 nothing can be measured it shows header, no-sync and bad-block counts with a hint (no
 sync suggests no disk, a stopped motor or a read-electronics fault). The limits are
-fixed at 295.0-305.0 RPM. R repeats. The drive cannot talk while a burst of measurements
+fixed at 295.0-305.0 RPM.
+The drive cannot talk while a burst of measurements
 runs, so the display refreshes about once a second.
 
 **Alignment check (A).** Needs a known-good 1541 disk formatted on an aligned drive.
@@ -164,7 +166,7 @@ each row in as it is read; any key stops it. *Rd* is the track whose header was
 actually read (green when it matches); *On%* is valid headers among candidate headers
 at the track centre; *Btw%* the same half a track inward (best near 0; nothing
 readable there counts as 0). `*` marks a capture timeout at the centre, `-` no
-candidates. Afterwards **S** runs a two-pass DOS read check of every sector. These are observations, not calibrated alignment limits; the colours are
+candidates. These are observations, not calibrated alignment limits; the colours are
 display thresholds. Read errors can have causes other than alignment.
 
 **Disk tools.** *V* views all 256 bytes of a sector (T/U track, S/A sector, N/P page,
@@ -176,13 +178,18 @@ channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` fre
 1571 two-sided operations need the drive already in 1571 mode; `7` sends the mode and
 side commands (A-D).
 
-**Destructive tools.** *Q* is a DOS quick format (`N:name` without an ID): it clears the BAM and directory of an already formatted disk and fails otherwise. *K*, not listed in the menu, is a full DOS format with an editable name and ID. *F* is a slow
-format: DOS format, then reads, rewrites and verifies every sector, **Y** for 35 tracks
-(683 sectors) or **B** for 70 (1366, 1571). The verify shows the error scan's track grid,
+**Destructive tools.** *Q* is a DOS quick format (`N:name` without an ID): it clears the BAM and directory of an already formatted disk; if the disk is not CBM-formatted it falls back to a full format. *K*, not listed in the menu, is a full DOS format. Both use the fixed name `DIAGNOSTIC` (ID `DI`); **Y** confirms, **Q** exits. *F* is a slow
+format: DOS format, then reads every sector back, **Y** for 35 tracks
+(683 sectors) or **B** for 70 (1366, 1571). The read pass shows the error scan's track grid,
 each track turning OK as it passes; it stops on the first failure (marked `!!`). *L* is DOS validate. *W* writes a 1,024-byte file
 (`DIAG-PERF`), reads it back, verifies it and scratches it (the scratch removes every
-file with that exact name), optionally after formatting first (`F`), then times DOS
-reads on tracks 1 and 35. *C* sends any DOS command you type (up to 32 characters; F3
+file with that exact name), then times DOS
+reads on tracks 1 and 35. **F** instead runs the *stress test*, which takes several
+minutes and erases the disk: a full format; a 32 KB file written, read back, compared and
+deleted; then three passes that write every sector of tracks 35, 18 (not its BAM and
+first directory sector) and 1, read them back and compare. It stops at the first failure.
+The disk is formatted by the drive under test, so a misaligned drive can still pass: check
+alignment separately (A). *C* sends any DOS command you type (up to 32 characters; F3
 then 8/9/0/1 types that digit). Each of these asks for explicit confirmation. Use
 disposable disks.
 
@@ -217,15 +224,15 @@ success, and VICE cannot inject faults.
 | Baseline B | yes | yes | run; a "Drive DOS" check reported FAIL on a good drive, cause unknown |
 | Baseline R | yes | yes | not reported |
 | Head bump, seeks | yes | yes | bump OK without a disk; seeks fail as expected without one |
-| Half-steps, motor pulse, LED | yes | no (half-steps changed) | not reported |
+| Half-steps, motor pulse, LED | yes | half-steps only | not reported |
 | Reverse knock | yes | no | no |
 | Speed test | yes | yes (270, 300, 314 RPM) | no |
 | Alignment table | yes | all 35 tracks read | no |
-| Alignment detail (H) | yes | between-track sample timed out | no |
 | Sector viewer, error scan | yes | yes | no |
 | Directory | yes | yes | no |
 | Timed read, BAM | yes | no | no |
 | File performance | yes | write, read, scratch, outer reads | no |
+| Stress test | yes | yes | no |
 | Slow format | yes | first sector only | no |
 | DOS format, validate, command console | yes | no | no |
 | 1570/1571 features, CIA tests | yes | no | no |
@@ -282,3 +289,20 @@ NOTES.md    developer notes: architecture, protocol facts, internals, testing
 ```
 
 See [NOTES.md](NOTES.md) for how it works and for the hard-won protocol facts.
+
+## 16 KB ROM build
+
+`make rom16` builds a version to run from the C64's ROM sockets, for example on a One ROM,
+instead of from a cartridge. It leaves out the 1571 features (menu **G**, **7**, **6** and
+the 70-track slow format); the EasyFlash cartridge keeps everything.
+
+| File | Replaces |
+|---|---|
+| `build/diag16.bin` (16 KB) | a combined BASIC + KERNAL ROM (BASIC half first) |
+| `build/diag16-a000.bin` (8 KB) | the BASIC ROM |
+| `build/diag16-e000.bin` (8 KB) | the KERNAL ROM |
+
+Both halves are needed. The C64 starts straight into the diagnostic; BASIC and the KERNAL
+are not available while it is installed. Tested in VICE only (`make rom16-test`), not on
+hardware. The program is packed with our own format (`tools/lzpack.py`, unpacked by
+`src/rom/unpack.inc`); no extra tools are needed.

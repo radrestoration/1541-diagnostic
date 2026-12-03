@@ -94,6 +94,14 @@ diag.crt: build/easyflash.bin
 build/rpm_test.bin: build/rpm_math.o test/rpm.cfg
 	$(LD65) -C test/rpm.cfg -Ln build/rpm_test.lbl -o $@ build/rpm_math.o
 
+# 16 KB ROM build (One ROM): no 1571 or CIA features, program packed (tools/lzpack.py).
+
+rom16: diag.crt
+	CA65='$(CA65)' LD65='$(LD65)' sh tools/rom16.sh $(OBJS)
+
+rom16-test: rom16
+	python3 -I test/vice_rom16.py
+
 test: diag.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin
 	python3 -I test/test_ramtest.py
 	python3 -I test/test_keys.py

@@ -97,15 +97,15 @@ assert jobs == [(18, sector) for sector in range(19)]
 assert any('Sectors read: 19' in row for row in rows), rows
 assert any('Elapsed (mm:ss.t): 01:23.4' in row for row in rows), rows
 m.m[labels['found']] = 3
-m.m[labels['testkey']] = ord('9')
+m.m[labels['testkey']] = ord('9')      # a drive key only changes the drive
+m.step()
 end = m.cycles + 1_000_000
-while m.pc != labels['performance_select_loop']:
+while m.m[labels['drv_dev']] != 9 or m.pc != labels['key_wait']:
     m.step()
     assert m.cycles < end
-assert m.m[labels['drv_dev']] == 9
-assert any('T runs test' in row for row in screen(m))
-assert not any('Sectors read: 19' in row for row in screen(m))
-m.m[labels['testkey']] = ord('T')
+assert any('Sectors read: 19' in row for row in screen(m))
+assert screen(m)[22] == ' Q to exit, Space to repeat', screen(m)
+m.m[labels['testkey']] = ord(' ')
 m.step()
 end = m.cycles + 1_000_000
 while m.pc != labels['disk_performance']:
@@ -120,7 +120,7 @@ _, jobs, _, rows = run(comm_job=(18, 2))
 assert len(jobs) == 3 and any('Communication failed' in row for row in rows), rows
 assert any('Sectors read: 2' in row for row in rows), rows
 _, jobs, _, rows = run(cancel_after=3)
-assert len(jobs) == 3 and any('Read cancelled' in row for row in rows), rows
+assert len(jobs) == 3 and any(row == ' Stopped' for row in rows), rows
 assert any('Sectors read: 3' in row for row in rows), rows
 for options, expected, calls in (
     ({'present': False}, 'No drive at selected unit', []),

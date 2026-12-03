@@ -10,11 +10,12 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
+.import end_failed
 .import draw_screen, sel_present, select_drive_key, comm_fail, print_stat, sector_error
 .import select_return_wait
 .import sector_init, fetch_track, sector_check_buffers
 .importzp sector_state, track
-.import vid_pstr, vid_putc, vid_nl, vid_dec8
+.import vid_pstr, vid_putc, vid_nl, vid_dec8, vid_goto, vid_clrline
 .importzp vid_color
 .import key_wait, key_any
 .importzp testkey
@@ -37,8 +38,6 @@ MAX_EVENTS   = 32           ; the newest readings; older ones are dropped
 WINDOW       = 10           ; readings behind the average, minimum and maximum
 BURST_TICKS  = 8            ; payload burst length in 65.5 ms ticks (~0.5 s)
 BURST_WAIT   = 3            ; 250 ms steps the host waits for a burst
-SCALE_BASE   = 2700         ; bar scale: 270.0 .. 330.0 RPM in 20 columns of 3 RPM
-SCALE_STEP   = 30
 
 .segment "ZEROPAGE"
 sp_i:      .res 1
@@ -48,8 +47,6 @@ pd:        .res 4
 sp_off:    .res 1
 sp_left:   .res 1
 sp_mk:     .res 1
-sp_lo:     .res 1
-sp_hi:     .res 1
 sp_col:    .res 1
 num:       .res 3           ; 24-bit division
 den:       .res 2
@@ -65,6 +62,8 @@ tot_valid:   .res 2
 tot_sync:    .res 2
 tot_byte:    .res 2
 tot_bad:     .res 2
+sp_shown:    .res 1         ; status code on screen
+msg_shown:   .res 1         ; an error message has the status area
 dos_pre:     .res 1         ; DOS could not read the disk before the test
 dos_note:    .res 1         ; DOS did not re-initialize after the test
 running:     .res 1
@@ -91,21 +90,24 @@ speed_restart:
         jmp speed_wait
 :       lda #1
         sta running
-        jsr speed_report
+        jsr speed_static
+        jsr speed_footer
+        jsr speed_update
         jsr speed_prepare
-        bcs speed_wait          ; the reason is on screen
-        jsr speed_run
-        bcs speed_wait
+        bcs speed_failed        ; the reason is on screen
+        lda dos_pre
+        beq :+
+        jsr speed_dosnote
+:       jsr speed_run
+        bcs speed_failed
         lda #0
         sta running
-        jsr speed_report
+        jsr speed_update
+        jsr speed_footer
+        jmp speed_keys
+speed_failed:
+        jsr end_failed
 speed_keys:
-        jsr key_wait
-        jsr select_drive_key
-        jcs speed_restart
-        cmp #'R'
-        jeq speed_restart
-        rts
 speed_wait:
         jsr select_return_wait
         jcs speed_restart
@@ -118,6 +120,7 @@ speed_wait:
 speed_prepare:
         jsr sector_check_buffers
         bcc @free
+        jsr sp_msg
         jsr sector_error
         sec
         rts
@@ -130,6 +133,7 @@ speed_prepare:
         lda sector_state
         cmp #3
         bne :+
+        jsr sp_msg
         jsr comm_fail
         sec
         rts
@@ -162,13 +166,13 @@ speed_run:
         inc burst_no
         bne :+
         dec burst_no
-:       jsr speed_report
+:       jsr speed_update
         lda run_key
         bne @stop
         jsr key_any
         beq @burst
 @stop:  jmp speed_resync
-@comm:  jsr vid_nl
+@comm:  jsr sp_msg
         jsr comm_fail
         PRINTLN " Power-cycle the drive"
         jsr speed_resync
@@ -269,6 +273,7 @@ speed_resync:
         lda sector_state
         cmp #3
         bne @ok
+        jsr sp_msg
         jsr comm_fail
         sec
         rts
@@ -297,80 +302,6 @@ classify:
         rts
 @above: lda #2
         rts
-
-; pv (RPM tenths) to a column 0..19 of the bar scale.
-col_of:
-        sec
-        lda pv
-        sbc #<SCALE_BASE
-        sta sp_t
-        lda pv+1
-        sbc #>SCALE_BASE
-        sta sp_t+1
-        bcs @pos
-        lda #0
-        rts
-@pos:   ldx #0
-@d:     lda sp_t+1
-        bne @sub
-        lda sp_t
-        cmp #SCALE_STEP
-        bcc @done
-@sub:   sec
-        lda sp_t
-        sbc #SCALE_STEP
-        sta sp_t
-        lda sp_t+1
-        sbc #0
-        sta sp_t+1
-        inx
-        cpx #19
-        bcc @d
-@done:  txa
-        rts
-
-; Bar for event X: the reading (*) against the limits (!).
-print_bar:
-        stx sp_i
-        ldx sp_i
-        lda ev_rpm_lo,x
-        sta pv
-        lda ev_rpm_hi,x
-        sta pv+1
-        jsr col_of
-        sta sp_mk
-        lda rpm_low
-        sta pv
-        lda rpm_low+1
-        sta pv+1
-        jsr col_of
-        sta sp_lo
-        lda rpm_high
-        sta pv
-        lda rpm_high+1
-        sta pv+1
-        jsr col_of
-        sta sp_hi
-        lda #0
-        sta sp_col
-@col:   lda sp_col
-        cmp sp_mk
-        bne :+
-        lda #'*'
-        bne @ch
-:       cmp sp_lo
-        beq @bar
-        cmp sp_hi
-        bne :+
-@bar:   lda #'!'
-        bne @ch
-:       lda #'.'
-@ch:    jsr vid_putc
-        inc sp_col
-        lda sp_col
-        cmp #20
-        bcc @col
-        jmp vid_nl
 
 ; pv in tenths (0..9999) as ddd.d, five columns; leading zeros are blanks.
 print_tenths:
@@ -575,9 +506,19 @@ div24:                          ; num = num / den (den 16-bit, non-zero)
         rts
 
 ; ---------------------------------------------------------------------------
-; Redraw the page: limits, what DOS said, the latest reading with a bar, the
-; figures for the last readings, and a verdict or what is seen while waiting.
-speed_report:
+; The page is drawn once; after each burst only the numbers are rewritten in place
+; (fixed width, so a shorter value blanks what a longer one left), and the status
+; lines only when what they say changes.
+.macro AT col, row
+        lda #col
+        ldx #row
+        jsr vid_goto
+.endmacro
+
+R_NOW   = 4
+R_STAT  = 14
+
+speed_static:
         PAGE "Speed Test"
         PRINTC C_GREY, " Limits "
         lda rpm_low
@@ -592,19 +533,37 @@ speed_report:
         sta pv+1
         jsr print_tenths
         PRINTLN " RPM"
-        lda dos_pre
-        beq :+
-        COLOR C_YELL            ; so a read problem is not mistaken for a speed problem
-        PRINT " DOS: "
-        jsr print_stat
-:       jsr vid_nl
+        AT 0, R_NOW
+        PRINTC C_WHITE, " Now"
+        AT 15, R_NOW
+        PRINTC C_GREY, " RPM"
+        AT 0, 7
+        PRINT " Last 10 Readings:"
+        AT 0, 8
+        PRINT " Min"
+        AT 0, 9
+        PRINT " Max"
+        AT 0, 10
+        PRINT " Average"
+        AT 0, 12
+        PRINT " Turns:"
+        rts
+
+; What DOS said before the test, so a read problem is not mistaken for a speed one.
+speed_dosnote:
+        AT 0, 2
+        PRINTC C_YELL, " DOS: "
+        jmp print_stat
+
+; The numbers and the status for the readings so far.
+speed_update:
         jsr speed_stats
-        lda ev_count
-        jeq @waiting
+        AT 10, R_NOW
         lda n_rel
-        jeq @slow
-        PRINTC C_WHITE, " Now      "
-        ldx ev_count
+        bne :+
+        jsr blank5
+        jmp @bar
+:       ldx ev_count
         dex
         stx sp_i
         ldy #C_GREY
@@ -622,83 +581,128 @@ speed_report:
         lda ev_rpm_hi,x
         sta pv+1
         jsr print_tenths
-        PRINTLNC C_GREY, " RPM"
-        PRINT " "
-        ldx sp_i
-        jsr print_bar
-        PRINT " Average  "
-        lda avg
-        sta pv
-        lda avg+1
-        sta pv+1
-        jsr print_tenths
-        jsr vid_nl
-        PRINT " Min      "
+@bar:
+        COLOR C_GREY
+        AT 10, 8
         lda vmin
-        sta pv
-        lda vmin+1
-        sta pv+1
-        jsr print_tenths
-        jsr vid_nl
-        PRINT " Max      "
+        ldx vmin+1
+        jsr figure
+        AT 10, 9
         lda vmax
+        ldx vmax+1
+        jsr figure
+        AT 10, 10
+        lda avg
+        ldx avg+1
+        jsr figure
+        AT 10, 12
+        jsr print_turns
+        jsr speed_code
+        cmp sp_shown
+        bne @draw
+        cmp #3                  ; the "why" figures (1, 2) change with every burst
+        bcs sp_park
+@draw:  sta sp_shown
+        jsr speed_status
+sp_park:
+        AT 39, 23               ; dots from waits then stay off the page
+        rts
+
+; A/X = value in tenths, or blanks when there is no reliable reading yet.
+figure:
         sta pv
-        lda vmax+1
-        sta pv+1
-        jsr print_tenths
-        jsr vid_nl
-        PRINT " (last 10 readings)  Turns "
-        lda turns+1
-        bne :+
-        lda turns
-        jsr vid_dec8
-        jmp @turned
-:       PRINT "99+"
-@turned:
-        jsr vid_nl
-        jsr vid_nl
+        stx pv+1
         lda n_rel
-        cmp #3
-        bcs @verdict
+        beq blank5
+        jmp print_tenths
+blank5: ldx #5
+blank_x:
+        stx sp_i
+:       lda #' '
+        jsr vid_putc
+        dec sp_i
+        bne :-
+        rts
+
+; turns as five columns, leading zeros blank.
+print_turns:
+        lda turns
+        sta pv
+        lda turns+1
+        sta pv+1
+        lda #0
+        sta sp_mk               ; nonzero once a digit was printed
+        sta sp_col
+@next:  lda #0
+        sta sp_off
+@sub:   ldx sp_col
+        lda pv
+        sec
+        sbc ten_lo,x
+        sta sp_t
+        lda pv+1
+        sbc ten_hi,x
+        bcc @got
+        sta pv+1
+        lda sp_t
+        sta pv
+        inc sp_off
+        bne @sub
+@got:   lda sp_off
+        ora sp_mk
+        beq @blank
+        lda #1
+        sta sp_mk
+        lda sp_off
+        clc
+        adc #'0'
+        bne @put
+@blank: lda #' '
+@put:   jsr vid_putc
+        inc sp_col
+        lda sp_col
+        cmp #4
+        bne @next
+        lda pv
+        clc
+        adc #'0'
+        jmp vid_putc
+ten_lo: .byte <10000, <1000, <100, <10
+ten_hi: .byte >10000, >1000, >100, >10
+
+; What the status area should say: 1 waiting, 2 nothing measured, 3 only slow
+; readings, 4 nothing yet (still running), 5 too few to judge, 6 OK, 7 unstable,
+; 8 too slow, 9 too fast. Codes 1 and 2 also show the drive's counters, which
+; change with every burst.
+speed_code:
+        lda ev_count
+        bne :+
         lda running
-        jne @footer
-        PRINTLNC C_YELL, " Too few revolutions to judge"
-        jmp @footer
-@verdict:
-        jsr speed_verdict
-        jmp @footer
-@slow:  PRINTLNC C_YELL, " Only slow readings (under 200 RPM)"
-        jmp @footer
-@waiting:
+        beq @none
+        lda #1
+        rts
+@none:  lda #2
+        rts
+:       lda n_rel
+        bne :+
+        lda #3
+        rts
+:       cmp #3
+        bcs speed_verdict
         lda running
         beq :+
-        PRINTC C_YELL, " Waiting for a revolution"
-        jmp @why
-:       PRINTC C_RED, " No revolutions measured"
-@why:   jsr vid_nl
-        jsr speed_why
-@footer:
-        COLOR C_GREY
-        lda running
-        beq :+
-        PRINT {" ", X_STOPS}
-        jmp vid_nl
-:       lda dos_note
-        beq :+
-        PRINTC C_YELL, " DOS after test: "
-        jsr print_stat
-        COLOR C_GREY
-:       PRINT {" R again; ", X_EXITS}
-        jmp vid_nl
+        lda #4
+        rts
+:       lda #5
+        rts
 
 ; The last ten readings against the limits.
 speed_verdict:
         lda n_out
         bne @bad
-        PRINTC C_GREEN, " Speed OK"
-        jmp vid_nl
-@bad:   COLOR C_RED
-        lda avg+1
+        lda #6
+        rts
+@bad:   lda avg+1
         cmp rpm_low+1
         bcc @slow
         bne :+
@@ -713,12 +717,102 @@ speed_verdict:
         cmp avg
         bcc @fast
 @unstable:
+        lda #7
+        rts
+@slow:  lda #8
+        rts
+@fast:  lda #9
+        rts
+
+; Rewrite the status area for code A.
+speed_status:
+        pha
+        ldx #R_STAT
+        lda #R_STAT+6
+        jsr sp_clear
+        AT 0, R_STAT
+        pla
+        cmp #4
+        bcs @more
+        cmp #3
+        beq @slowonly
+        cmp #2
+        beq @nomeasure
+        PRINTC C_YELL, " Waiting for a revolution"
+        jmp @why
+@nomeasure:
+        PRINTC C_RED, " No revolutions measured"
+@why:   jsr vid_nl
+        jmp speed_why
+@slowonly:
+        PRINTC C_YELL, " Only slow readings (under 200 RPM)"
+        rts
+@more:  cmp #5
+        bcc @done               ; 4: still collecting
+        bne @judged
+        PRINTC C_YELL, " Too few revolutions to judge"
+@done:  rts
+@judged:
+        cmp #6
+        bne :+
+        PRINTC C_GREEN, " Speed OK"
+        rts
+:       tax
+        COLOR C_RED
+        txa
+        cmp #7
+        bne :+
         PRINT " Unstable: outside the limits"
-        jmp vid_nl
-@slow:  PRINT " Too slow"
-        jmp vid_nl
-@fast:  PRINT " Too fast"
-        jmp vid_nl
+        rts
+:       cmp #8
+        bne :+
+        PRINT " Too slow"
+        rts
+:       PRINT " Too fast"
+        rts
+
+; Footer: what a key does now, and DOS's word after the test.
+speed_footer:
+        ldx #21
+        lda #23
+        jsr sp_clear
+        lda running
+        bne @run
+        lda dos_note
+        beq :+
+        AT 0, 21
+        PRINTC C_YELL, " DOS after test: "
+        jsr print_stat
+:       AT 0, 22                ; where select_return_wait prints
+        rts
+@run:   AT 0, 22
+        PRINTC C_GREY, {" ", X_STOPS}
+        jmp sp_park
+
+; Blank rows X .. A-1.
+sp_clear:
+        sta sp_left
+        stx sp_i
+@row:   lda #0
+        ldx sp_i
+        jsr vid_goto
+        jsr vid_clrline
+        inc sp_i
+        lda sp_i
+        cmp sp_left
+        bcc @row
+        rts
+
+; Room for a message (an error) below the figures; later messages follow it.
+sp_msg:
+        lda msg_shown
+        bne @r
+        inc msg_shown
+        ldx #R_STAT
+        lda #23
+        jsr sp_clear
+        AT 0, R_STAT
+@r:     rts
 
 ; What the drive's reads say while no revolution has been measured: header, no-sync
 ; and bad-block counts, and what they suggest.

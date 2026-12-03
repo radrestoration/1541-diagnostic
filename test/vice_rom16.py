@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Headless smoke test of the 16 KB ROM build: x64sc boots it as BASIC and KERNAL."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vice_1541 as v  # noqa: E402
+
+R = v.ROOT / "build"
+v.labels.clear()
+for line in (R / "rom/diag.lbl").read_text().splitlines():
+    fields = line.split()
+    if len(fields) == 3:
+        v.labels[fields[2].lstrip(".")] = int(fields[1], 16)
+ROM = ("-basic", str(R / "diag16-a000.bin"), "-kernal", str(R / "diag16-e000.bin"))
+
+with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
+    tmp = Path(directory)
+    image = tmp / "disk.d64"
+    subprocess.run(["c1541", "-format", "DIAGTEST,ID", "d64", str(image)], check=True,
+                   stdout=subprocess.PIPE)
+
+    def run(name, steps, reads, timeout=300):
+        return v.execute(tmp, name, steps, reads, image, timeout=timeout, program=ROM)
+
+    # baseline: boot, resident unpacked, C64 RAM test, RAM-test chunk, drive checks
+    r = run("baseline", [("B", "bl_wait")], {"nfail": 1, "easy_ram_ok": 1})
+    assert r["nfail"] == b"\0" and r["easy_ram_ok"] == b"\1", r
+    print("PASS 16 KB ROM: boot and no-disk baseline", flush=True)
+    # main overlay
+    r = run("alignment", [("A", "alignment_wait")], {"align_done": 1}, timeout=600)
+    assert r["align_done"] == b"\x23", r
+    print("PASS 16 KB ROM: main overlay, alignment table", flush=True)
+    # speed overlay
+    r = run("speed", [("S", "drv_run_exec"), (None, "drv_run_exec"), (None, "drv_run_exec"),
+                      (" ", "speed_keys")], {"ev_count": 1})
+    assert r["ev_count"][0] >= 3, r
+    print("PASS 16 KB ROM: speed overlay, readings", flush=True)
+    # file overlay
+    r = run("file", [("W", "fileperf_confirm"), ("Y", "fileperf_wait")], {"fp_failed": 1})
+    assert r["fp_failed"] == b"\0", r
+    print("PASS 16 KB ROM: file overlay, file performance", flush=True)

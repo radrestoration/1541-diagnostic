@@ -11,8 +11,7 @@ Release rules (`make release`, `make publish TAG=v0.1.0`, `DRY=1` to preview) an
 `CHANGELOG.md` are in place and were dry-run; nothing has been tagged or pushed. HEAD is
 `Add screenshots`; about 28 files of later work are **uncommitted** (menu/key
 consistency, probe/footer, scan table, alignment speed-up, speed-test rewrite, print
-macros). `make test` passes on that tree; the VICE suite (`make vice-test`) was only
-run piecemeal (alignment timing, speed test at 300 and 270 RPM), not in full.
+macros). `make test` and the full VICE suite (`make vice-test`) passed 2026-12-03.
 
 **User preferences.** Do not stage or commit anything unless asked. Keep replies short.
 The user does the final README check and the full test runs; light testing is enough.
@@ -21,11 +20,14 @@ paused until the UI settles; the README still points at six pictures that are no
 of date (menu footer, speed, scan).
 
 **UI conventions now in force** (keep new pages consistent):
-- Any key that is not one of a page's commands exits it, or stops a running test. Pages
-  that finish say *Select drive or any other key to return to menu* (`select_return_wait`
-  in `main.s`, C=1 means a drive key was pressed and the page should restart).
-  Destructive tools need an explicit `Y`; any other key cancels. Text-entry pages
-  (format name/ID, DOS command) keep STOP as the exit.
+- Leaving a page: one prompt on screen row 22. `select_return_wait` ("Q to exit, Space
+  to repeat": C=1 repeat, C=0 exit; drive keys only change the drive); pages with their
+  own keys call `print_quit_prompt` ("Q to exit", cursor unchanged) and must ignore other
+  keys. `log_room` keeps scrolling output (head, 1571 mode) above it. Destructive tools
+  need `Y`. The DOS command console entry keeps STOP as the exit.
+- Last line of a test or action: `end_passed` / `end_done` / `end_failed` / `end_stopped`
+  (speed verdicts and baseline counts are their own last line; viewers have none). No full
+  stop on result or error messages. `dos_result` colours the status and ends the action.
 - No "..." in messages, no trailing full stop on key hints, no "No drive at selected
   unit" in page bodies (row 24 shows it). Errors that come from `sector_init` or
   `sector_fetch` go through `sector_error` (resident, in `sector.s`).
@@ -62,6 +64,25 @@ of date (menu footer, speed, scan).
   leaves buffer 3 flagged after a file write.
 
 **Open items and decisions waiting.**
+- 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
+  `make rom16` / `make rom16-test`. `-D ROM16` drops 1571 mode, CIA tests, 1571 scan and
+  70-track slow format. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000
+  with $01=$36 (so it must be in the $E000 window); overlays are unpacked on demand with
+  $01=$37 by a loader that sits below $A000; the program runs with $01=$35.
+  `tools/mkrom16.py` places the chunks. Own packer `tools/lzpack.py` + unpacker
+  `src/rom/unpack.inc` (replaced LZSA2: better ratio, smaller code, runs from ROM).
+  About 1.5 KB free (522 at $A000, 968 at $E000): new features may break this build. Untested on hardware / One ROM.
+- ROM size, measured 2026-12-03 with LZSA2 (~/retro/tools/lzsa, `-f2 -r`): 25.0 KB of
+  program, 16.5 KB compressed; without the 1571 mode page and CIA tests 22.8 KB / 15.4 KB
+  (resident alone 7.4 KB, speed 2.6, main overlay 2.9, file 2.0). An 8 KB KERNAL ROM does
+  not fit; a 16 KB ROM might, with a few hundred bytes spare after start-up code and the
+  decompressor (estimated, not built).
+- Write-protect fault (user has a drive with a bad WP circuit, 2026-12-03): it probably
+  just looks like a protected disk (`26, WRITE PROTECT ON`). The only direct evidence is
+  the baseline "Sensors" line (`WP high/low`, VIA2 PB4); a possible aid is comparing it
+  with a protected and an unprotected disk. Nothing implemented.
+- "Drive buffers in use" from Validate, seen once on real hardware, perhaps after an
+  interrupted alignment or speed test (not reproduced; left for now).
 - Code size: the ROM data is about 30 KB (resident about 12.5 KB, overlays about 14 KB,
   text about 7.8 KB of that). Clean-up 2026-11-30 (uncommitted) saved about 1.5 KB (resident
   482 bytes, main overlay 592, file overlay 393, speed overlay 58): helpers and macros listed
@@ -273,7 +294,7 @@ stops it without scratching.
   string as a newline and a byte of `$80+n` as "set colour n". Do not write `PRINT` followed by
   `jsr vid_nl`, or `COLOR` followed by `PRINT`. Colour names (`C_RED` ...), `SETPTR` and
   `PAGE "Title"` (new page with a white title) are in the same file; no literal colour numbers.
-  Bytes `X_EXITS` / `X_STOPS` in a string print "other key exits" / "Any key stops" (table in
+  A byte `X_STOPS` in a string prints "Any key stops" (table in
   `video.s`; such strings need braces: `PRINTLN {" Y starts; ", X_EXITS}`).
 - Drive operations use the macros in `inc/drive.inc`: `DRV_RUN` / `RUN_SET` (payload descriptor
   inline after the call), `DRV_WRITE`, `DRV_CMD`. `drv_command` takes X/Y = text, A = length;

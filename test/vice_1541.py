@@ -19,7 +19,8 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 
 
-def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra=()):
+def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra=(),
+            program=("-cartcrt", str(ROOT / "diag.crt"))):
     lines = []
     number = 0
 
@@ -45,7 +46,7 @@ def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra
     commands.write_text("\n".join(lines) + "\n")
     args = ["x64sc", "-console", "+sound", "-sounddev", "dummy", "-warp",
             "-drive8type", "1541", "-drive8truedrive", "-dos1541", str(ROM),
-            "-cartcrt", str(ROOT / "diag.crt"), "-moncommands", str(commands),
+            *program, "-moncommands", str(commands),
             "-logfile", str(tmp / f"{name}.vice.log")]
     args.extend(extra)
     if image is not None:
@@ -90,28 +91,28 @@ def main():
                         "-write", str(seed), "HELLO"], check=True, stdout=subprocess.PIPE)
         original = digest(image)
 
-        result = execute(tmp, "baseline", [("B", "key_wait")],
+        result = execute(tmp, "baseline", [("B", "bl_wait")],
                          {"nfail": 1, "easy_ram_ok": 1}, image)
         assert result["nfail"] == b"\0" and result["easy_ram_ok"] == b"\1", result
         print("PASS baseline: no failures, C64 RAM and drive tests completed", flush=True)
 
-        result = execute(tmp, "baseline-disk", [("R", "key_wait")],
+        result = execute(tmp, "baseline-disk", [("R", "bl_wait")],
                          {"nfail": 1, "sector_state": 1}, image)
         assert result == {"nfail": b"\0", "sector_state": b"\1"}, result
         print("PASS disk baseline: init, 18/0, seeks and half-steps with no failures", flush=True)
 
-        result = execute(tmp, "baseline-disk-none", [("R", "key_wait")],
+        result = execute(tmp, "baseline-disk-none", [("R", "bl_wait")],
                          {"nfail": 1, "sector_state": 1}, None)
         assert result == {"nfail": b"\1", "sector_state": b"\4"}, result
         print("PASS disk baseline without a disk fails at initialization", flush=True)
 
-        result = execute(tmp, "baseline-no-disk", [("B", "key_wait")],
+        result = execute(tmp, "baseline-no-disk", [("B", "bl_wait")],
                          {"nfail": 1, "baseline_skipped": 1, "easy_ram_ok": 1}, None)
         assert result == {"nfail": b"\0", "baseline_skipped": b"\0",
                           "easy_ram_ok": b"\1"}, result
         print("PASS no-disk baseline: no failures without a disk", flush=True)
 
-        result = execute(tmp, "alignment", [("A", "alignment_table_keys")],
+        result = execute(tmp, "alignment", [("A", "alignment_wait")],
                          {"align_done": 1, "align_read_track": 35, "align_center": 35},
                          image, timeout=600)
         assert result["align_done"] == b"\x23", result
@@ -131,7 +132,7 @@ def main():
             count = result["ev_count"][0]
             readings = [result["ev_rpm_hi"][i] << 8 | result["ev_rpm_lo"][i] for i in range(count)]
             target = rpm // 10
-            assert count >= 20, (rpm, count)
+            assert count >= 10, (rpm, count)         # about two readings a burst
             assert all(abs(value - target) <= 10 for value in readings), (rpm, readings)
             assert result["n_rel"][0] == 10, result
             # DOS is intact afterwards: a normal sector read still matches the image.
@@ -162,7 +163,7 @@ def main():
         assert result["sector_data"] == image.read_bytes()[91392:91392 + 256]
         print("PASS viewer: track 18 sector 0 matches all 256 disk bytes", flush=True)
 
-        result = execute(tmp, "directory", [("D", "key_wait")],
+        result = execute(tmp, "directory", [("D", "dir_wait")],
                          {"dir_bad": 1, "dir_opened": 1, "dir_eof": 1,
                           "dir_count": 1, "iec_err": 1, "drv_stat": 40}, image)
         assert result["dir_bad"] == b"\0" and result["dir_opened"] == b"\0", result
@@ -205,6 +206,29 @@ def main():
         else:
             print("PASS file-performance outer-track reads", flush=True)
 
+        stress_image = tmp / "stress.d64"
+        stress_image.write_bytes(image.read_bytes())
+        labels["screen"] = 0x400
+        result = execute(tmp, "stress",
+                         [("W", "fileperf_confirm"), ("F", "fileperf_format_confirm"),
+                          ("Y", "fileperf_wait")],
+                         {"fp_pass": 1, "fp_failed": 1, "screen": 880}, stress_image,
+                         timeout=900)
+        shown = "".join(chr(c + 96 if 1 <= c <= 26 else c) for c in
+                        (b & 127 for b in result["screen"]))
+        shown = "\n".join(shown[i:i + 40].rstrip() for i in range(0, 880, 40))
+        print(shown, flush=True)
+        assert result["fp_pass"] == b"\x04" and result["fp_failed"] == b"\0", shown
+        listing = subprocess.run(["c1541", "-attach", str(stress_image), "-list"],
+                                 check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert "diag-perf" in listing.lower() and "664 blocks free" in listing.lower(), listing
+        assert listing.count('"') == 2, listing          # the disk name only: no file left
+        data = stress_image.read_bytes()
+        for track, offset in ((1, 0), (35, 666 * 256)):
+            assert data[offset:offset + 256] == bytes(i ^ track for i in range(256)), track
+        print("PASS stress test: format, 32 KB file, three passes on tracks 35, 18 and 1",
+              flush=True)
+
         format_image = tmp / "format.d64"
         format_image.write_bytes(image.read_bytes())
         result = execute(tmp, "format",
@@ -216,7 +240,7 @@ def main():
         listing = subprocess.run(["c1541", "-attach", str(format_image), "-list"],
                                  check=True, stdout=subprocess.PIPE, text=True).stdout
         assert "DIAGNOSTIC" in listing.upper() and "HELLO" not in listing.upper(), listing
-        print("PASS slow format: disposable disk formatted; first sector read/write/verified",
+        print("PASS slow format: disposable disk formatted; first sector read back",
               flush=True)
 
         result = execute(tmp, "scan", [("E", "scan_wait")],

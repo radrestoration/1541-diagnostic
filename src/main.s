@@ -30,10 +30,12 @@
 .importzp ram_adr, ram_got, ram_exp
 .import fetch_track, sector_init, sector_data, sector_error
 .importzp track, sector
-.import sector_viewer, disk_scan, disk_scan_1571, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
+.import sector_viewer, disk_scan, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
 .import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
 .import speed_test
-.import pl_ciatest, pl_ciatest_end
+.ifndef ROM16
+.import disk_scan_1571, pl_ciatest, pl_ciatest_end
+.endif
 .importzp sector_state
 .import drv_run_set, drv_write_set, drv_seek
 
@@ -65,11 +67,14 @@ ovl_pages: .res 1
 
 ; Test hook is owned by keys.s: the headless VICE harness stores a key code there
 ; to press menu/function keys (our keyboard scan bypasses the KERNAL).
-.export menu_wait, ui_tick, head_loop, draw_screen, page_title, sel_present, command_loop, command_confirm
-.export mode1571_loop, cia_wait, cia_selected, cia_active_prompt, cia_active_confirm, cia_active_wait
+.export end_passed, end_done, end_failed, end_stopped
+.export bl_wait, menu_wait, ui_tick, head_loop, draw_screen, page_title, sel_present, command_loop, command_confirm
+.ifndef ROM16
+.export mode1571_loop, cia_wait, cia_active_prompt, cia_active_confirm, cia_active_wait
+.endif
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
-.export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, buffers_ready_res
+.export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, print_quit_prompt, buffers_ready_res
 .export cache_status, comm_fail, print_stat, buffers_ready, dos_result, tod_reset, select_return_wait, print_buffers_busy
 .export print_job_media_hint, print_tod
 .export drive_ramtest, drive_viatest, res_ok, nmi, run_baseline, sensors, bl_summary, rom_test
@@ -77,6 +82,9 @@ ovl_pages: .res 1
 .export easy_load_fileoverlay, easy_load_speedoverlay
 .exportzp found, nfail
 .segment "BSS"
+bl_disk: .res 1
+log_first: .res 1
+log_row: .res 1
 stcache:  .res 160              ; last status line of each drive (40 bytes each)
 par:      .res 2
 head_par: .res 2                ; DOS job 4 track and sector
@@ -102,6 +110,14 @@ start:
         cld
         ldx #$FF
         txs
+.ifdef ROM16
+        lda #$35                ; the program is in RAM now: ROMs out
+        sta $01
+        lda #<nmi               ; RESTORE goes through the RAM vector
+        sta $FFFA
+        lda #>nmi
+        sta $FFFB
+.endif
         lda #$7F                ; no CIA interrupts, ever
         sta $DC0D
         sta $DD0D
@@ -164,10 +180,12 @@ draw_menu:
         PRINTLN " Q/F  Quick/Slow format"
         PRINTLN " L  Validate disk (destructive)"
         PRINTLN " C  Send DOS command"
+.ifndef ROM16
         jsr vid_nl
         PRINTLN " G  Scan 1571 two-sided disk"
         PRINTLN " 7  1571 mode and side"
         PRINTLN " 6  1570/1571 CIA timers"
+.endif
         rts
 menu:
         jsr draw_menu
@@ -200,11 +218,13 @@ menu_wait:
         jsr easy_load_overlay
         jsr disk_scan
         jmp menu
+.ifndef ROM16
 :       cmp #'G'
         bne :+
         jsr easy_load_overlay
         jsr disk_scan_1571
         jmp menu
+.endif
 :       cmp #'T'
         bne :+
         jsr disk_performance
@@ -251,6 +271,7 @@ menu_wait:
         jsr easy_load_overlay
         jsr slow_format
         jmp menu
+.ifndef ROM16
 :       cmp #'7'
         bne :+
         jsr easy_load_overlay
@@ -260,6 +281,7 @@ menu_wait:
         bne :+
         jsr cia_diagnostic
         jmp menu
+.endif
 :       cmp #'P'
         bne :+
         lda #12
@@ -293,6 +315,7 @@ select_drive_key:
 nmi:    rti
 
 .segment "OVERLAY"
+.ifndef ROM16
 ; Explicit operator choice: do not infer a 1571 from an unknown ROM.
 mode1571:
         PAGE "1571 Mode and Head Side"
@@ -307,15 +330,21 @@ mode1571:
         PRINTLN " B  1541-compatible mode"
         PRINTLN " C  Select side 0 (1541 mode)"
         PRINTLN " D  Select side 1 (1541 mode)"
-        PRINTLN " Other key exits"
+        jsr print_quit_prompt
 mode1571_loop:
         jsr key_wait
         jsr select_drive_key
         jcs mode1571
+        cmp #'Q'
+        beq @exit
         cmp #'A'
-        bcc @exit
+        bcc mode1571_loop
         cmp #'E'
-        bcs @exit
+        bcs mode1571_loop
+        pha
+        lda #7
+        jsr log_room
+        pla
         sec
         sbc #'A'
         asl
@@ -325,7 +354,10 @@ mode1571_loop:
         lda mode_commands+1,x
         sta par+1
         jsr buffers_ready
-        jcs mode1571_loop
+        bcc :+
+        jsr end_failed
+        jmp mode1571_loop
+:
         ldx par
         ldy par+1
         lda #5
@@ -335,6 +367,7 @@ mode1571_loop:
         jsr dos_result
         jcc mode1571_loop
 @comm:  jsr comm_fail
+        jsr end_failed
         jmp mode1571_loop
 @exit:  rts
 mode_commands:
@@ -343,8 +376,10 @@ mode_1571: .byte "U0>M1"
 mode_1541: .byte "U0>M0"
 mode_side0: .byte "U0>H0"
 mode_side1: .byte "U0>H1"
+.endif
 .segment "CODE"
 
+.ifndef ROM16
 ; Verify both ROM halves before reading CIA registers, since the 1571CR
 ; has a different, reduced interface in place of a full 6526.
 cia_diagnostic:
@@ -459,6 +494,7 @@ cia_diagnostic:
         PRINTLN " Bit 0: timer enabled. Values sampled"
         PRINTLN " ~31k CPU cycles apart; read-only."
         PRINTLN " Stopped or unchanged is inconclusive."
+        jsr end_done
         jmp cia_active_prompt
 
 ; A changed counter is an observation, not a complete CIA timer test.
@@ -493,29 +529,36 @@ cia_unsupported:
         PRINTLN " Full 6526 check skipped (incl. 1571CR)."
         jmp cia_wait
 cia_active_prompt:
-        PRINTLNC C_GREY, {" T active timer test; ", X_EXITS}
-        jsr key_wait
+        PRINTLNC C_GREY, " T for active timer test"
+        jsr print_quit_prompt
+@key:   jsr key_wait
         jsr select_drive_key
-        jcs cia_selected
+        jcs cia_diagnostic
+        cmp #'Q'
+        jeq cia_active_exit
         cmp #'T'
-        jne cia_active_exit
+        bne @key
         jsr draw_screen
         PRINTLNC C_YELL, "Active CIA Timer Test"
         PRINTLN " Alters timers and interrupt masks."
         PRINTLN " Power-cycle drive after test."
-        PRINTLN {" Y starts; ", X_EXITS}
+        PRINTLN " Y to start"
+        jsr print_quit_prompt
 cia_active_confirm:
         jsr key_wait
         jsr select_drive_key
-        jcs cia_selected
+        jcs cia_diagnostic
+        cmp #'Q'
+        jeq cia_active_exit
         cmp #'Y'
-        jne cia_active_exit
+        bne cia_active_confirm
         jsr easy_load_overlay
         jsr buffers_ready
-        jcs cia_wait
+        jcs cia_failed
         DRV_RUN pl_ciatest, pl_ciatest_end, DRV_CODE, 1, 2
         bcc @result
         jsr comm_fail
+        jsr end_failed
         jmp cia_active_reset
 @result:
         PRINT " Timer failure bits: $"
@@ -531,31 +574,32 @@ cia_active_confirm:
         PRINTLN " 1/2 A/B IRQ status, 4/8 stop,"
         PRINTLN " 10/20 A/B flag clear (hex)."
         PRINTLN " 40 B cascade, 80 mask (hex)."
+        lda drv_buf+1
+        ora drv_buf+2
+        bne :+
+        jsr end_passed
+        jmp cia_active_reset
+:       jsr end_failed
 cia_active_reset:
-        PRINTLNC C_YELL, " Power-cycle drive before further use."
+        PRINTLNC C_YELL, " Power-cycle drive before further use"
 cia_active_wait:
-        jsr key_wait
+        jsr select_return_wait
+        jcs cia_diagnostic
 cia_active_exit:
         rts
 cia_comm:
         jsr comm_fail
+cia_failed:
+        jsr end_failed
 cia_wait:
         jsr select_return_wait
-        bcs cia_selected
+        jcs cia_diagnostic
         rts
 cia_title:
         PAGE "1570/1571 CIA Timer Observation"
         rts
-cia_selected:
-        jsr cia_title
-        PRINTLNC C_GREY, {" R observes; ", X_EXITS}
-        jsr key_wait
-        jsr select_drive_key
-        bcs cia_selected
-        cmp #'R'
-        jeq cia_diagnostic
-        rts
 
+.endif
 ; Commands are deliberately not interpreted: the confirmation is required for
 ; every command because even innocuous-looking DOS commands can alter media.
 command_console:
@@ -573,7 +617,7 @@ command_title:
         rts
 command_draw:
         jsr command_title
-        PRINTLNC C_YELL, " Commands can change or erase a disk."
+        PRINTLNC C_RED, " Commands can change or erase a disk"
         PRINTLNC C_GREY, " Type command; RETURN sends; STOP exits"
         PRINTLN " DEL edits; SHIFT for symbols."
         jsr print_digit_hint
@@ -628,15 +672,18 @@ command_loop:
         lda command_len
         beq command_loop
         jsr vid_nl
-        PRINTLNC C_YELL, {" Y sends; N edits; ", X_EXITS}
+        PRINTLNC C_YELL, " Y to send    N to edit"
+        jsr print_quit_prompt
 command_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs command_entry
         cmp #'N'
         jeq command_draw
+        cmp #'Q'
+        jeq command_exit
         cmp #'Y'
-        jne command_exit
+        bne command_confirm
         jsr drv_open15
         bcs @comm
         ldx #<command_buf
@@ -648,6 +695,7 @@ command_confirm:
         jsr dos_result
         bcc @wait
 @comm:  jsr comm_fail
+        jsr end_failed
 @wait:  jsr select_return_wait
         bcc command_exit
         jmp command_console
@@ -1007,6 +1055,8 @@ res_done:
         jmp vid_nl
 
 run_baseline:
+        lda #0
+        sta bl_disk
         PAGE "Baseline (No Disk)"
         lda #0
         sta nfail
@@ -1048,7 +1098,7 @@ run_baseline:
         cmp #(IEC_CLK_IN | IEC_DAT_IN)
         beq @busok
         jsr res_fail
-        PRINTLNC C_RED, "  A line is held low (cable/drive)."
+        PRINTLNC C_RED, "  A line is held low (cable/drive)"
         jmp @dos
 @busok: jsr res_ok
         ; 2. drive answers; DOS status
@@ -1144,31 +1194,21 @@ bl_summary:
         jsr vid_dec8
         PRINTLN " Check(s) failed"
 bl_wait:
-        jsr vid_nl
         jsr select_return_wait
-        bcs bl_selected
-        rts
-bl_selected:
-        PAGE "Baseline"
-        PRINTLNC C_GREY, " B no disk needed  R disk required"
-        PRINTLN {" Any ", X_EXITS}
-        jsr key_wait
-        jsr select_drive_key
-        bcs bl_selected
-        cmp #'B'
+        bcc @r
+        lda bl_disk
         jeq run_baseline
-        cmp #'R'
-        bne :+
         jsr easy_load_overlay
         jmp run_baseline_disk
-:
-        rts
+@r:     rts
 
 .segment "OVERLAY"
 ; Tests that need a readable disk: DOS initialization, track 18 sector 0,
 ; head seeks and half-steps. Any failure counts, since the disk is expected.
 run_baseline_disk:
         PAGE "Baseline (Disk Required)"
+        lda #1
+        sta bl_disk
         lda #0
         sta nfail
         sta baseline_skipped
@@ -1194,7 +1234,7 @@ run_baseline_disk:
         cmp #$41
         beq :+
         jsr res_fail
-        PRINTLNC C_RED, " Not a 1541 format disk."
+        PRINTLNC C_RED, " Not a 1541 format disk"
         jmp @seeks
 :       jsr res_ok
 @seeks:
@@ -1231,19 +1271,98 @@ comm_fail:
         rts
 
 ; Prompt, wait for a key; C=1 if it selected another drive.
+; The one way out of every page, on the third line from the bottom of the screen.
+; A finished page: Q leaves (C=0), Space runs it again (C=1); a drive key only
+; changes the selected drive.
+PROMPT_ROW = 22
+
 select_return_wait:
-        jsr print_select_return
-        jsr key_wait
-        jmp select_drive_key
-print_select_return:
-        PRINTLNC C_GREY, " Select drive or any other key"
-        PRINT " to return to menu"
+        jsr prompt_row
+        PRINTC C_GREY, " Q to exit, Space to repeat"
+@key:   jsr key_wait
+        jsr select_drive_key
+        bcc :+
+        jsr draw_footer
+        jmp @key
+:       cmp #' '
+        beq @r                  ; equal: C=1
+        cmp #'Q'
+        bne @key
+        clc
+@r:     rts
+
+; The last line of a test or action.
+end_passed:
+        jsr vid_bol
+        PRINTLNC C_GREEN, " Passed"
         rts
+end_done:
+        jsr vid_bol
+        PRINTLNC C_GREEN, " Done"
+        rts
+end_failed:
+        jsr vid_bol
+        PRINTLNC C_RED, " Failed"
+        rts
+end_stopped:
+        jsr vid_bol
+        PRINTLNC C_YELL, " Stopped"
+        rts
+
+; Below any text that reaches the prompt line.
+prompt_row:
+        jsr vid_bol
+        lda vid_row
+        cmp #PROMPT_ROW
+        bcs :+
+        lda #0
+        ldx #PROMPT_ROW
+        jsr vid_goto
+:       rts
+
+; For a page with keys of its own; the cursor stays where it was.
+print_quit_prompt:
+        lda vid_row
+        pha
+        lda vid_col
+        pha
+        lda #0
+        ldx #PROMPT_ROW
+        jsr vid_goto
+        PRINTC C_GREY, " Q to exit"
+        pla
+        sta vid_col
+        pla
+        sta vid_row
+        rts
+
+; Keep a page's running output above the prompt: A = its first row, which it
+; returns to (cleared) when the next lines might not fit.
+log_room:
+        ldx vid_row
+        cpx #PROMPT_ROW-3
+        bcc @r
+        sta log_first
+        sta log_row
+        COLOR C_GREY
+:       lda #0
+        ldx log_row
+        jsr vid_goto
+        jsr vid_clrline
+        inc log_row
+        lda log_row
+        cmp #PROMPT_ROW
+        bne :-
+        lda #0
+        ldx log_first
+        jsr vid_goto
+@r:     rts
+
 ; After a payload or recalibration failed: the head may be anywhere.
 head_unknown_comm:
         jsr comm_fail
 head_unknown:
-        PRINTLNC C_RED, " Head state unknown; power-cycle drive."
+        PRINTLNC C_RED, " Head state unknown; power-cycle drive"
         sec
         rts
 
@@ -1253,7 +1372,7 @@ print_digit_hint:
         rts
 
 print_buffers_busy:
-        PRINTLN " Drive buffers in use; close files."
+        PRINTLN " Drive buffers in use; close files"
         rts
 
 ; Check that no open DOS file holds the drive buffers (sector_check_buffers).
@@ -1290,7 +1409,7 @@ print_job_media_hint:
         bpl :-
         clc
         rts
-@hint:  PRINTLN " Check for a readable disk."
+@hint:  PRINTLN " Check for a readable disk"
         sec
         rts
 media_jobs: .byte 2, 3, 4, 5, 9, 11, 15
@@ -1312,10 +1431,43 @@ dos_result:
         jsr drv_wait_status
         bcs @e
         jsr cache_status
-        PRINTC C_WHITE, " DOS status: "
+        jsr status_good
+        php
+        COLOR C_WHITE
+        plp
+        bcs :+
+        COLOR C_RED
+:       php
+        PRINT " DOS status: "
         jsr print_stat
+        plp
+        bcc :+
+        jsr end_done
+        clc
+        rts
+:       jsr end_failed
         clc
 @e:     rts
+
+; C=1 if drv_stat reports success.
+status_good:
+        lda drv_stat
+        cmp #'0'
+        bne :+
+        lda drv_stat+1
+        cmp #'2'
+        bcc @yes
+        clc
+        rts
+:       cmp #'7'
+        bne @no
+        lda drv_stat+1
+        cmp #'3'
+        beq @yes
+@no:    clc
+        rts
+@yes:   sec
+        rts
 
 ; ---------------------------------------------------------------------------
 ; Drive RAM: both copies of the RAM test (see drive/ramtest.s)
@@ -1343,6 +1495,7 @@ ramtest_skip:
         jmp comm_fail
 
 ; The C64 RAM test overwrites the overlay, so load it for every invocation.
+.ifndef ROM16
 easy_load_overlay:
         lda #2
         ldx #$A0
@@ -1424,6 +1577,32 @@ bank_copy:
 bank_copy_end:
         .assert bank_copy_end-bank_copy <= 128, error, "bank copy exceeds RAM stub"
         .assert nmi < $A000, lderror, "NMI handler must be in mirrored ROML"
+.else
+; 16 KB ROM build: overlays and RAM tests are unpacked from ROM by the boot stub
+; (src/rom/boot16.s). This code must sit below $A000, where BASIC's half appears.
+.segment "LOADER"
+ROM_LOAD = $E003                ; A = chunk
+easy_load_overlay:
+        lda #1
+        bne rom_chunk
+easy_load_fileoverlay:
+        lda #2
+        bne rom_chunk
+easy_load_speedoverlay:
+        lda #3
+        bne rom_chunk
+easy_stage_ramtests:
+        lda #4
+rom_chunk:
+        ldx #$37                ; both ROMs in
+        stx $01
+        jsr ROM_LOAD
+        lda #$35                ; all RAM and I/O
+        sta $01
+        rts
+.assert * < $A000, lderror, "loader must be below $A000"
+.segment "CODE"
+.endif
 
 ; C=1 (after printing FAIL + details) if the RAM test reported a failure
 ram_result:
@@ -1497,9 +1676,13 @@ run_head_exerciser:
         PRINTLN " F7  Half-step outward (stays there)"
         PRINTLN " K   Reverse knock (mechanical stress)"
         jsr vid_nl
-        PRINTLN {" Any ", X_EXITS}
+        jsr print_quit_prompt
 head_loop:
         jsr key_wait
+        pha
+        lda #11                 ; room for this key's messages
+        jsr log_room
+        pla
         ldx step_active         ; keys that move the head through DOS, change
         beq @keys               ; drive or leave first put a half-stepped head back
         ldx #3
@@ -1516,13 +1699,15 @@ head_loop:
         jsr draw_footer
         jmp head_loop
 :
-        pha
+        cmp #'Q'
+        bne :+
+        rts
+:       pha
         jsr sel_present
         bne :+
         pla
-        rts
-:
-        pla
+        jmp head_loop
+:       pla
         cmp #$85
         bne :+
         PRINTC C_GREY, " Head bump "
@@ -1563,8 +1748,7 @@ head_loop:
         bne :+
         jsr easy_load_fileoverlay
         jsr reverse_knock
-        jmp head_loop
-:       rts
+:       jmp head_loop
 ; F2, F5, F6, F7: motor pulse, LED and half-steps keep the head where it is.
 step_keys: .byte $89, $87, $8B, $88
 
@@ -1954,9 +2138,11 @@ pl_viatest_end:
 pl_led:
         .incbin "../build/led.bin"
 pl_led_end:
+.ifndef ROM16
 pl_ciamon:
         .incbin "../build/ciamon.bin"
 pl_ciamon_end:
+.endif
 pl_mech:
         .incbin "../build/mech.bin"
 pl_mech_end:

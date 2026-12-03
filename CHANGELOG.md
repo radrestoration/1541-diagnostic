@@ -6,14 +6,30 @@
 
 ## Unreleased
 
+- `make rom16`: 16 KB BASIC + KERNAL replacement build without the 1571 features.
+- Confirmation pages use one form ("Y to start") and a red warning line.
+- Tests and actions end with one line: Passed, Done (green), Failed (red, under the
+  reason) or Stopped (yellow). DOS status errors show in red. Alignment and error-scan
+  failures are shown on a clean page.
+- New stress test (W, then F): full format, 32 KB file, and three write/verify passes on
+  tracks 35, 18 and 1; stops at the first failure. Replaces "format, then file test".
+- One way out of every page, on the third line from the bottom: "Q to exit, Space to
+  repeat" (drive keys change the drive there). Pages with their own keys show "Q to exit"
+  and no longer leave on any other key.
+- Alignment check: the reference disk read check (S) is gone.
+- Speed test: the bar graphic is gone.
 - Head exerciser: the separate manual half-track page is gone; F6/F7 now half-step in/out
   and leave the head there, showing the position. Other keys have DOS recalibrate first.
 - Alignment check: the H detail page (centre/out/in on tracks 2, 18, 34) is gone.
 - File performance test: one line per step (format, write, read and verify, delete, read
   track 1 and 35) with the time or OK/Fail in a right-hand column.
-- Formats: shorter pages. Quick/DOS format show one warning line, then the entry, then a
-  summary to confirm, and "Formatting ... OK/Fail". Slow format: Y = 35 tracks, B = 70,
-  progress on the error scan's track grid.
+- Speed test: the page is drawn once and only the numbers are rewritten in place (no flicker,
+  fixed width so a shorter value blanks the old one); no intro text or progress dots. Layout:
+  Now, "Last 10 Readings" (min, max, average), Turns, then the verdict.
+- Quick format falls back to a full DOS format when the disk is not CBM-formatted.
+- Formats: shorter pages. Quick and DOS format use the fixed name DIAGNOSTIC (ID DI): Y
+  confirms; no text entry. Slow format: Y = 35 tracks, B = 70; after
+  the DOS format it reads every sector (no write-back), progress on the track grid.
 - Reverse knock prints "moving head" with progress dots on the same line, then "Finished.".
 - Read failures now add the "Check for a readable disk" hint on every page; "buffers in
   use" and "Recalibration failed" are always red.

@@ -3,6 +3,7 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
+.import end_done, end_failed
 .import comm_fail, buffers_ready_res, head_unknown_comm
 .import params_save, recalibrate, param_save
 .import print_job_media_hint
@@ -17,7 +18,7 @@
 reverse_knock:
         PRINTC C_GREY, " Reverse knock: moving head"
         jsr buffers_ready_res   ; "Fail" and why, if the drive is busy or silent
-        jcs reverse_done
+        jcs rv_failed
         ldx #<seek_header       ; the waits below add dots to this line
         ldy #>seek_header
         jsr drv_seek
@@ -31,7 +32,8 @@ reverse_knock:
         jsr vid_hex
         jsr vid_nl
         lda job_res
-        jmp print_job_media_hint
+        jsr print_job_media_hint
+        jmp rv_failed
 @run:   jsr params_save
         bcs @comm
         DRV_RUN payload, payload_end, DRV_CODE, 4, 0
@@ -39,13 +41,16 @@ reverse_knock:
         DRV_WRITE param_save, DRV_PARAM, 16
         bcs @lost
         jsr recalibrate         ; ends the line
-        bcs reverse_done
-        PRINTLNC C_GREY, " Finished."
+        bcs rv_failed
+        jsr end_done
         rts
 @lost:  jsr vid_nl
-        jmp head_unknown_comm
+        jsr head_unknown_comm
+        jmp rv_failed
 @comm:  jsr vid_nl
-        jmp comm_fail
+        jsr comm_fail
+rv_failed:
+        jsr end_failed
 reverse_done:
         rts
 

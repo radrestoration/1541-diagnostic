@@ -90,13 +90,13 @@ if not any('H  Head exerciser' in r for r in s.screen()):
 s.down = {'B'}
 s.run_cycles(2_000_000)
 assert any('Baseline (No Disk)' in r for r in s.screen()), 'baseline did not open'
-assert any('Select drive or any other key' in r for r in s.screen()), s.screen()
+assert s.screen()[22] == ' Q to exit, Space to repeat', s.screen()
 s.down = set()
 s.m.m[lbl['found']] = 2
 s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
-assert any('R disk required' in r for r in s.screen())
+assert s.screen()[0] == 'Baseline (No Disk)' and s.screen()[22] == ' Q to exit, Space to repeat'
 print('PASS baseline reports missing drive')
 
 # Exercise the real key scanner and menu dispatch with a simulated present drive.
@@ -256,7 +256,8 @@ assert s.m.m[lbl['drv_dev']] == 9
 s.m.m[lbl['testkey']] = ord('8')
 s.m.step()
 s.run_until(lbl['head_loop'], limit=s.m.cycles + 5_000_000)
-assert action(['LSHIFT', 'F7'], exits=True) == []
+assert action(['LSHIFT', 'F7']) == []     # an unused key is ignored
+assert action(['Q'], exits=True) == []
 print('PASS head keys, seek parameters, errors and exit')
 
 overlay = open(os.path.join(ROOT, 'build/overlay.bin'), 'rb').read()
@@ -582,14 +583,14 @@ assert rows[19].startswith('18 OK'), rows[19]
 s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
-assert any('R scans' in row for row in s.screen())
-assert not any('Bad:' in row for row in s.screen())
+assert s.screen()[22] == ' Q to exit, Space to repeat', s.screen()
+assert any('Bad:' in row for row in s.screen())
 s.m.m[lbl['testkey']] = ord('8')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
 print('PASS scan visits all 683 sectors and counts injected errors')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.down = set()
 s.run_cycles(20_000)
@@ -623,7 +624,7 @@ while True:
 assert jobs == 3, 'scan continued after cancellation'
 print('PASS scan cancellation after current sector')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('G')
 jobs = []
@@ -669,7 +670,7 @@ assert rows[2][:5] == ' 1 OK' and rows[2][10:15] == '19 OK' and rows[2][30:35] =
 print('PASS 1571 scan visits all 1366 sectors in two-sided geometry')
 
 # Read the directory via the real DOS channel protocol, stubbing IEC primitives.
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.down = set()
 s.run_cycles(20_000)
@@ -754,8 +755,8 @@ assert ('iec_second', 0xf0, 8) in dir_calls
 assert ('iec_tksa', 0x60, 8) in dir_calls
 assert any('1234  "FIRST" PRG' in r for r in s.screen()), s.screen()
 assert any('65535  "OPEN" *SEQ<' in r for r in s.screen()), s.screen()
-assert any('FILE20' in r for r in s.screen()) and not any('FILE21' in r for r in s.screen())
-assert any('N next page' in r for r in s.screen()) and s.screen()[22].startswith(' N next page')
+assert any('FILE19' in r for r in s.screen()) and not any('FILE20' in r for r in s.screen())
+assert s.screen()[21] == ' N next page' and s.screen()[22] == ' Q to exit', s.screen()
 assert s.screen()[23].startswith('Drive  08')
 s.m.m[lbl['testkey']] = ord('N')
 run_directory('dir_wait')
@@ -763,8 +764,10 @@ assert any('FILE34' in r for r in s.screen()), s.screen()
 assert any('664 BLOCKS FREE.' in r for r in s.screen()), s.screen()
 assert ('iec_second', 0xe0, 8) in dir_calls
 s.m.m[lbl['testkey']] = ord('9')
+s.run_cycles(1_000_000)
+assert s.m.m[lbl['drv_dev']] == 9 and any('FILE34' in r for r in s.screen())
+s.m.m[lbl['testkey']] = ord(' ')
 run_directory('directory_loop')
-assert s.m.m[lbl['drv_dev']] == 9
 assert any('FIRST' in r for r in s.screen()) and not any('FILE34' in r for r in s.screen())
 s.m.m[lbl['testkey']] = ord('8')
 run_directory('directory_loop')
@@ -789,7 +792,7 @@ for status, failure, stream, expected in (
     run_directory('dir_wait')
     assert any(expected in r for r in s.screen()), (expected, s.screen())
     assert ('iec_second', 0xe0, 8) in dir_calls[before:]
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 dir_status, dir_failure, dir_stream = b'00, OK,00,00\0', None, listing()
 s.m.m[lbl['testkey']] = ord('D')
@@ -800,7 +803,7 @@ run_directory('dir_wait')
 assert dir_status_calls - prior_status_calls == 8
 assert any('Communication failed' in row for row in s.screen())
 assert ('iec_second', 0xe0, 8) in dir_calls
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('D')
 s.m.step()
@@ -810,7 +813,7 @@ run_directory('dir_wait')
 assert any('buffers in use' in r for r in s.screen()), s.screen()
 assert not any(c[0] == 'iec_out_eoi' for c in dir_calls[prior_calls:])
 dir_allocated = 0
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 print('PASS normal directory channel, paging, close, drive selection and errors')
 
@@ -867,6 +870,9 @@ command_key(ord('Y'), 'key_wait')
 assert commands == [b'I'], commands
 assert any('DOS status: 00, OK' in r for r in s.screen()), s.screen()
 s.m.m[lbl['testkey']] = ord('9')
+s.run_cycles(1_000_000)
+assert s.m.m[lbl['drv_dev']] == 9
+s.m.m[lbl['testkey']] = ord(' ')
 s.m.step()
 s.run_until(lbl['command_loop'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
@@ -881,6 +887,8 @@ command_key(ord('Y'), 'key_wait')
 assert commands == [b'I', b'8901']
 assert s.m.m[lbl['drv_dev']] == 9
 s.m.m[lbl['testkey']] = ord('8')
+s.run_cycles(1_000_000)
+s.m.m[lbl['testkey']] = ord(' ')
 s.m.step()
 s.run_until(lbl['command_loop'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
@@ -896,12 +904,14 @@ s.m.m[lbl['testkey']] = ord('9')
 s.m.step()
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
-assert any(r == ' Y  35 tracks' for r in s.screen()), s.screen()
+assert any(r == ' Y to start, 35 tracks' for r in s.screen()), s.screen()
+assert s.screen()[22] == ' Q to exit', s.screen()
+assert any(r == ' B to start, 70 tracks (1571)' for r in s.screen()), s.screen()
 s.m.m[lbl['testkey']] = ord('8')
 s.m.step()
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
-s.m.m[lbl['testkey']] = ord('N')
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
 def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
@@ -963,18 +973,18 @@ def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
         if m.cycles > end:
             raise Halt('format did not finish, pc=%04X' % m.pc)
 
-calls, jobs = format_test(ord('N'))
+calls, jobs = format_test(ord('Q'))
 assert not calls and not jobs
 calls, jobs = format_test(ord('Y'))
 assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
 expected = [(t, sec) for t in range(1, 36)
             for sec in range(21 if t <= 17 else 19 if t <= 24 else 18 if t <= 30 else 17)]
-assert jobs == [(header, job) for header in expected for job in (0x80, 0x90, 0xa0)]
-assert any('every sector verified' in r for r in s.screen()), s.screen()
+assert jobs == [(header, job) for header in expected for job in (0x80,)]
+assert any(r == ' Done' for r in s.screen()), s.screen()
 assert any(r.startswith(' 1 OK') for r in s.screen()) and any('35 OK' in r for r in s.screen()), s.screen()
-print('PASS confirmed format reads, writes and verifies all 683 sectors')
+print('PASS confirmed format reads all 683 sectors')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 calls, jobs = format_test(ord('Y'), two_sided=True)
 expected = [(t, sec) for t in range(1, 71)
@@ -982,17 +992,16 @@ expected = [(t, sec) for t in range(1, 71)
                              19 if (t - 1) % 35 + 1 <= 24 else
                              18 if (t - 1) % 35 + 1 <= 30 else 17)]
 assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
-assert jobs == [(header, job) for header in expected for job in (0x80, 0x90, 0xa0)]
-assert any('every sector verified' in r for r in s.screen()) and any('70 OK' in r for r in s.screen()), s.screen()
-print('PASS confirmed two-sided format verifies all 1366 sectors')
+assert jobs == [(header, job) for header in expected for job in (0x80,)]
+assert any(r == ' Done' for r in s.screen()) and any('70 OK' in r for r in s.screen()), s.screen()
+print('PASS confirmed two-sided format reads all 1366 sectors')
 
 for status, allocated, fail_job, expected_text in (
     (b'26, WRITE PROTECT ON,00,00\0', 0, None, 'WRITE PROTECT ON'),
     (b'00, OK,00,00\0', 1, None, 'buffers in use'),
-    (b'00, OK,00,00\0', 0, ((1, 0), 0x90), 'write job error $08'),
-    (b'00, OK,00,00\0', 0, ((1, 0), 0xa0), 'verify job error $08'),
+    (b'00, OK,00,00\0', 0, ((1, 0), 0x80), 'T1 S0 read job error $08'),
 ):
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
     calls, jobs = format_test(ord('Y'), status, allocated, fail_job)
     assert any(expected_text in r for r in s.screen()), (expected_text, s.screen())
@@ -1004,22 +1013,22 @@ for status, allocated, fail_job, expected_text in (
         assert jobs[-1] == fail_job
 print('PASS format protection, busy buffers and job failure paths')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-calls, jobs = format_test(ord('Y'), two_sided=True, fail_job=((36, 0), 0xa0))
-assert jobs[-1] == ((36, 0), 0xa0)
-assert any('T36 S0 verify job error $08' in row for row in s.screen()) and any('36 !!' in row for row in s.screen()), s.screen()
+calls, jobs = format_test(ord('Y'), two_sided=True, fail_job=((36, 0), 0x80))
+assert jobs[-1] == ((36, 0), 0x80)
+assert any('T36 S0 read job error $08' in row for row in s.screen()) and any('36 !!' in row for row in s.screen()), s.screen()
 print('PASS two-sided verification stops on side-2 errors')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-calls, jobs = format_test(ord('Y'), cancel_after=3)
+calls, jobs = format_test(ord('Y'), cancel_after=1)
 assert calls == ['open', 'allocation', b'N:DIAGNOSTIC,DI', 'status']
-assert jobs == [((1, 0), code) for code in (0x80, 0x90, 0xa0)]
-assert 'Stopped; the disk is formatted' in ' '.join(s.screen()), s.screen()
+assert jobs == [((1, 0), 0x80)]
+assert ' Stopped' in s.screen(), s.screen()
 print('PASS format verification cancellation after a complete sector')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('7')
 s.run_until(lbl['mode1571_loop'], limit=s.m.cycles + 5_000_000)
@@ -1148,7 +1157,7 @@ for upper, lower, expected in (
         assert any('unchanged is inconclusive' in row for row in s.screen()), s.screen()
     else:
         assert any('unsupported ROM' in row for row in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 samples = (
     (bytes((0xa5, 1, 1, 1, 2, 3, 4, 1, 2, 3, 4, 1, 1)),
@@ -1159,7 +1168,7 @@ samples = (
 for sample, expected in samples:
     cia_test(rom1571, rom1571, sample=sample)
     assert any(expected in row for row in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 for control_a, control_b, expected in (
     (0x01, 0x01, 'Clock sampled A: CPU  B: CPU'),
@@ -1171,22 +1180,22 @@ for control_a, control_b, expected in (
     cia_test(rom1571, rom1571, sample=sample)
     assert any(expected in row for row in s.screen()), s.screen()
     assert any('A: control changed  B: control changed' in row for row in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 assert cia_test(rom1571, rom1571, allocated=1) == ['open', 'allocation']
 assert any('buffers in use' in row for row in s.screen())
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 assert 'cia' in cia_test(rom1571, rom1571, fail_payload='cia')
 assert any('Communication failed' in row for row in s.screen())
 s.m.m[lbl['testkey']] = ord('9')
 s.run_cycles(1_000_000)
 assert s.m.m[lbl['drv_dev']] == 9
-assert any('R observes' in row for row in s.screen())
-assert not any('Communication failed' in row for row in s.screen())
+assert any('Communication failed' in row for row in s.screen())
+assert s.screen()[22] == ' Q to exit, Space to repeat'
 print('PASS CIA ROM gating, output, buffer guard and communication failure')
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
 def cia_active(answer, allocated=0, failure=False):
@@ -1221,35 +1230,27 @@ def cia_active(answer, allocated=0, failure=False):
             m.o_RTS('imp', None)
         else:
             m.step()
-        if m.pc in (lbl['cia_wait'], lbl['cia_active_wait'], lbl['cia_selected'],
+        if m.pc in (lbl['cia_wait'], lbl['cia_active_wait'],
                     lbl['menu_wait']):
             return calls
         if m.cycles > end:
             raise Halt('active CIA test did not finish, pc=%04X' % m.pc)
 
-assert cia_active('N') == []
-assert cia_active('9') == []
-assert s.m.m[lbl['drv_dev']] == 9
-s.m.m[lbl['testkey']] = ord('8')
-s.run_cycles(1_000_000)
-assert s.m.m[lbl['drv_dev']] == 8
-assert any('R observes' in row for row in s.screen())
-s.m.m[lbl['testkey']] = 0x20
-s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+assert cia_active('Q') == []
 assert cia_active('Y', allocated=1) == ['open', 'allocation']
 assert any('buffers in use' in row for row in s.screen())
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 assert cia_active('Y') == ['open', 'allocation', 'active']
 assert any('Timer failure bits: $05' in row for row in s.screen())
 assert any('Control failure bits: $22' in row for row in s.screen())
 assert any('Power-cycle drive before further use' in row for row in s.screen())
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 assert cia_active('Y', failure=True) == ['open', 'allocation', 'active']
 assert any('Communication failed' in row for row in s.screen())
 assert any('Power-cycle drive before further use' in row for row in s.screen())
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 print('PASS confirmed CIA timer test, banked payload, buffer guard and recovery warning')
 s.m.m[lbl['testkey']] = ord('9')
@@ -1260,7 +1261,7 @@ def validate_run(answer, allocated=0, status=b'00, OK,00,00\0', failure=None):
     s.m.m[lbl['testkey']] = ord('L')
     s.m.step()
     s.run_until(lbl['validate_confirm'], limit=s.m.cycles + 5_000_000)
-    assert any('Validate changes the disk' in row for row in s.screen())
+    assert any('Changes the disk' in row for row in s.screen())
     s.m.m[lbl['testkey']] = answer
     calls = []
     end = s.m.cycles + 5_000_000
@@ -1295,8 +1296,7 @@ def validate_run(answer, allocated=0, status=b'00, OK,00,00\0', failure=None):
         if m.cycles > end:
             raise Halt('validate did not finish, pc=%04X' % m.pc)
 
-assert validate_run(ord('N')) == []
-assert validate_run(0x03) == []
+assert validate_run(ord('Q')) == []
 calls = validate_run(ord('Y'))
 assert calls == [('open', 9), ('allocation',), ('command', 9, b'V0'), ('status', 120)]
 assert any('DOS status: 00, OK' in row for row in s.screen())
@@ -1308,13 +1308,13 @@ for allocated, status, failure, expected, last_call in (
     (0, b'00, OK,00,00\0', 'command', 'Communication failed', ('command', 9, b'V0')),
     (0, b'00, OK,00,00\0', 'status', 'Communication failed', ('status', 120)),
 ):
-    s.m.m[lbl['testkey']] = 0x20
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
     calls = validate_run(ord('Y'), allocated, status, failure)
     assert calls[-1] == last_call, calls
     assert any(expected in row for row in s.screen()), s.screen()
 
-s.m.m[lbl['testkey']] = 0x20
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('L')
 s.run_until(lbl['validate_confirm'], limit=s.m.cycles + 5_000_000)
@@ -1322,8 +1322,8 @@ s.m.m[lbl['testkey']] = ord('8')
 s.m.step()
 s.run_until(lbl['validate_confirm'], limit=s.m.cycles + 5_000_000)
 assert s.m.m[lbl['drv_dev']] == 8
-assert any('Y validates' in row for row in s.screen())
-s.m.m[lbl['testkey']] = ord('N')
+assert any('Y to start' in row for row in s.screen())
+s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 print('PASS validate confirmation, selection, buffer guard and DOS/error status')
 
@@ -1530,7 +1530,7 @@ if True:  # the remaining checks cover the overlay-based screens
     run_disk_tool({lbl['bam_wait']}, data=both, job_result=3)
     assert any('Read failed: job $03' in r for r in s.screen()), s.screen()
     assert not any('36   2  .###################.' in r for r in s.screen())
-    s.m.m[lbl['testkey']] = ord('8')
+    s.m.m[lbl['testkey']] = ord(' ')
     s.m.step()
     run_disk_tool({lbl['bam_loop']}, data=both)
     s.m.m[lbl['testkey']] = ord('B')
@@ -1546,133 +1546,68 @@ if True:  # the remaining checks cover the overlay-based screens
         s.m.step()
         s.run_until(lbl[target], limit=s.m.cycles + 5_000_000)
 
-    def fast_entry(name, disk_id):
-        s.m.m[lbl['testkey']] = ord('K')
-        s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
-        for key in name:
-            fast_key(key, 'fast_name_loop')
-        fast_key(13, 'fast_id_loop')
-        for key in disk_id:
-            fast_key(key, 'fast_id_loop')
-        fast_key(13, 'fast_confirm')
-
-    def fast_literal(key, target):
-        s.m.m[lbl['testkey']] = 0x86
+    def fast_go(menu_key, answer=ord('Y'), **options):
+        s.m.m[lbl['testkey']] = menu_key
+        s.run_until(lbl['fast_confirm'], limit=s.m.cycles + 5_000_000)
+        s.m.m[lbl['testkey']] = answer
         s.m.step()
-        while s.m.m[lbl['testkey']]:
-            s.m.step()
-        s.run_until(lbl['key_wait'], limit=s.m.cycles + 5_000_000)
-        s.m.m[lbl['testkey']] = key
-        s.m.step()
-        s.run_until(lbl[target], limit=s.m.cycles + 5_000_000)
+        return run_disk_tool({lbl['fast_wait'], lbl['menu_wait']}, **options)
 
-    s.m.m[lbl['testkey']] = ord('K')
-    s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
-    fast_key(13, 'fast_name_loop')
-    for key in b',:*?':
-        fast_key(key, 'fast_name_loop')
-    fast_key(ord('A'), 'fast_name_loop')
-    fast_key(20, 'fast_name_loop')
-    for key in b'8901':
-        fast_literal(key, 'fast_name_loop')
-    fast_key(13, 'fast_id_loop')
-    fast_key(13, 'fast_id_loop')
-    fast_literal(ord('9'), 'fast_id_loop')
-    fast_key(13, 'fast_id_loop')
-    fast_key(20, 'fast_id_loop')
-    fast_key(ord('Z'), 'fast_id_loop')
-    fast_literal(ord('1'), 'fast_id_loop')
-    fast_key(13, 'fast_confirm')
-    s.m.m[lbl['testkey']] = ord('Y')
-    s.m.step()
-    calls = run_disk_tool({lbl['fast_wait']})
-    assert ('command', 8, b'N:8901,Z1') in calls, calls
-    fast_key(ord('Q'), 'menu_wait')
-
-    for length in range(1, 17):
-        name = b'A' * length
-        fast_entry(name, b'XY')
-        s.m.m[lbl['testkey']] = ord('Y')
-        s.m.step()
-        calls = run_disk_tool({lbl['fast_wait']})
-        assert ('command', 8, b'N:' + name + b',XY') in calls, calls
-        fast_key(ord('Q'), 'menu_wait')
-
-    fast_entry(b'TEST', b'AB')
-    assert any('Formats the whole disk; erases all.' in row for row in s.screen())
-    fast_key(ord('N'), 'menu_wait')
-    fast_entry(b'LONGNAMEABCDEFGHIJKLMNOP', b'ID')
-    s.m.m[lbl['testkey']] = ord('Y')
-    s.m.step()
-    calls = run_disk_tool({lbl['fast_wait']})
+    calls = fast_go(ord('K'))
     assert calls == [('open', 8), ('read', 0x24f, 1),
-                     ('command', 8, b'N:LONGNAMEABCDEFGH,ID'), ('status', 120)], calls
+                     ('command', 8, b'N:DIAGNOSTIC,DI'), ('status', 120)], calls
     assert any(row.startswith(' Formatting') and row.endswith('OK') for row in s.screen()), s.screen()
+    assert any('Formats the disk; erases all data' in row for row in s.screen())
+    assert any('Disk name DIAGNOSTIC' in row for row in s.screen())
     fast_key(ord('Q'), 'menu_wait')
 
-    s.m.m[lbl['testkey']] = ord('Q')
-    s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
+    calls = fast_go(ord('Q'))
+    assert ('command', 8, b'N:DIAGNOSTIC') in calls, calls
     assert any('Quick Format' in row for row in s.screen())
-    assert any('Erases all files on a formatted disk.' in row for row in s.screen())
-    for key in b'QUICK':
-        fast_key(key, 'fast_name_loop')
-    fast_key(13, 'fast_confirm')
-    s.m.m[lbl['testkey']] = ord('Y')
-    s.m.step()
-    calls = run_disk_tool({lbl['fast_wait']})
-    assert ('command', 8, b'N:QUICK') in calls, calls
+    assert any('Erases all files on a formatted disk' in row for row in s.screen())
     fast_key(ord('Q'), 'menu_wait')
+
+    calls = fast_go(ord('Q'), status=b'74, DRIVE NOT READY,00,00\0')
+    assert [c for c in calls if c[0] == 'command'] == [
+        ('command', 8, b'N:DIAGNOSTIC'), ('command', 8, b'N:DIAGNOSTIC,DI')], calls
+    assert any('Quick format failed; full format' in row for row in s.screen()), s.screen()
+    fast_key(ord('Q'), 'menu_wait')
+
+    calls = fast_go(ord('K'), answer=ord('Q'))
+    assert not calls, calls
 
     for options, expected, last_call in (
         ({'allocated': 1}, 'buffers in use', ('read', 0x24f, 1)),
         ({'status': b'26, WRITE PROTECT ON,00,00\0'}, 'DOS status: 26, WRITE', ('status', 120)),
-        ({'failure': 'command'}, 'Communication failed', ('command', 8, b'N:TEST,ID')),
+        ({'failure': 'command'}, 'Communication failed', ('command', 8, b'N:DIAGNOSTIC,DI')),
         ({'failure': 'status'}, 'Communication failed', ('status', 120)),
         ({'failure': 'read'}, 'Communication failed', ('read', 0x24f, 1)),
         ({'failure': 'open'}, 'Communication failed', ('open', 8)),
     ):
-        fast_entry(b'TEST', b'ID')
-        s.m.m[lbl['testkey']] = ord('Y')
-        s.m.step()
-        calls = run_disk_tool({lbl['fast_wait']}, **options)
+        calls = fast_go(ord('K'), **options)
         assert calls[-1] == last_call, calls
         assert any(expected in row for row in s.screen()), s.screen()
         fast_key(ord('Q'), 'menu_wait')
 
-    for stage in ('name', 'id', 'confirm'):
-        s.m.m[lbl['testkey']] = ord('K')
-        s.run_until(lbl['fast_name_loop'], limit=s.m.cycles + 5_000_000)
-        fast_key(ord('T'), 'fast_name_loop')
-        if stage != 'name':
-            fast_key(13, 'fast_id_loop')
-            fast_key(ord('I'), 'fast_id_loop')
-        if stage == 'confirm':
-            fast_key(ord('D'), 'fast_id_loop')
-            fast_key(13, 'fast_confirm')
-        fast_key(ord('9'), 'fast_name_loop')
-        assert s.m.m[lbl['drv_dev']] == 9
-        assert not any('Name: T' in row for row in s.screen())
-        fast_key(13, 'fast_name_loop')
-        fast_key(ord('B'), 'fast_name_loop')
-        fast_key(13, 'fast_id_loop')
-        fast_key(ord('X'), 'fast_id_loop')
-        fast_key(ord('Y'), 'fast_id_loop')
-        fast_key(13, 'fast_confirm')
-        s.m.m[lbl['testkey']] = ord('Y')
-        s.m.step()
-        calls = run_disk_tool({lbl['fast_wait']})
-        assert ('command', 9, b'N:B,XY') in calls, calls
-        fast_key(ord('8'), 'fast_name_loop')
-        assert s.m.m[lbl['drv_dev']] == 8
-        fast_key(3, 'menu_wait')
-    print('PASS DOS format name/ID, confirmation, drive changes and DOS failures')
+    s.m.m[lbl['testkey']] = ord('K')
+    s.run_until(lbl['fast_confirm'], limit=s.m.cycles + 5_000_000)
+    fast_key(ord('9'), 'fast_confirm')
+    assert s.m.m[lbl['drv_dev']] == 9
+    fast_key(ord('8'), 'fast_confirm')
+    assert s.m.m[lbl['drv_dev']] == 8
+    assert s.screen()[22] == ' Q to exit', s.screen()
+    s.m.m[lbl['testkey']] = ord('Y')
+    s.m.step()
+    run_disk_tool({lbl['fast_wait']})
+    fast_key(ord('Q'), 'menu_wait')
+    print('PASS DOS and quick format: fixed name, confirmation, drive changes and failures')
 
     def align_start(**options):
         """Open the alignment check and stop it after the first track."""
         s.down = set()
         s.m.m[lbl['testkey']] = ord('A')
         options.setdefault('cancel_after', 1)
-        return run_disk_tool({lbl['alignment_table_keys'], lbl['alignment_wait']}, **options)
+        return run_disk_tool({lbl['alignment_wait']}, **options)
 
     def cell(track):
         index = track - 1
@@ -1685,109 +1620,9 @@ if True:  # the remaining checks cover the overlay-based screens
             '  -' if on is None else '%3d' % on, on_mark,
             '  -' if between is None else '%3d' % between, between_mark)
 
-    def align_run(bad=(), bad_indices=(), allocated=0, status=b'00, OK,00,00\0',
-                  failure=None, cancel_at=None):
-        m = s.m
-        m.m[lbl['testkey']] = ord('S')
-        jobs = []
-        calls = []
-        header = None
-        end = m.cycles + 100_000_000
-        m.step()
-        while m.pc not in (lbl['alignment_results'], lbl['alignment_wait']):
-            if m.pc == lbl['drv_open15']:
-                calls.append(('open', m.m[lbl['drv_dev']]))
-                m.c = int(failure == 'open')
-                m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_read']:
-                addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-                assert (addr, m.a) == (0x24f, 1)
-                calls.append(('allocation',))
-                m.m[lbl['drv_buf']] = allocated
-                m.c = int(failure == 'read')
-                m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_init_disk']:
-                calls.append(('initialize',))
-                m.m[lbl['drv_stat']:lbl['drv_stat'] + len(status)] = status
-                m.c = int(failure == 'initialize')
-                m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_write']:
-                addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-                src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
-                length = m.m[lbl['drv_len']] | m.m[lbl['drv_len'] + 1] << 8
-                assert (addr, length) == (6, 2)
-                header = tuple(m.m[src:src + 2])
-                m.c = int(failure == 'write')
-                m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_job']:
-                assert (m.a, m.x) == (0x80, 0)
-                jobs.append(header)
-                m.m[lbl['job_res']] = 3 if header in bad or len(jobs) in bad_indices else 1
-                m.c = int(failure == 'job')
-                if len(jobs) == cancel_at:
-                    m.m[lbl['testkey']] = ord('Q')
-                m.o_RTS('imp', None)
-            elif m.pc == lbl['drv_command']:
-                raise AssertionError('reference check must not send a write command')
-            else:
-                m.step()
-            assert m.cycles < end, hex(m.pc)
-        return jobs, calls
-
-    align_start()
-    assert s.screen()[0] == 'Alignment Check' and s.screen()[1].startswith('Tr Rd On%  Btw%     Tr Rd On%  Btw%')
-    assert not any('known-good' in r or 'Success does not prove' in r for r in s.screen())
-    assert any(' S reads  other key exits' in r for r in s.screen()), s.screen()
-    assert cell(2)[0] == fmt(2, None, None, None) and cell(35)[0] == fmt(35, None, None, None), (cell(2), cell(35))
-    assert cell(1)[0] == fmt(1, 1, 87, 50), cell(1)
-    s.m.m[lbl['testkey']] = ord('S')
-    jobs, calls = align_run(bad=((1, 0), (17, 20), (35, 16)), bad_indices=(2,))
-    expected = [(t, sec) for t in range(1, 36)
-                for _ in range(2)
-                for sec in range(21 if t <= 17 else 19 if t <= 24 else 18 if t <= 30 else 17)]
-    assert jobs == expected and calls == [('open', 8), ('allocation',), ('initialize',)]
-    s.run_until(lbl['key_wait'], limit=s.m.cycles + 5_000_000)
-    assert any('1  3 / 42' in r for r in s.screen()), s.screen()
-    assert any('Errors: alignment or media/drive fault' in r for r in s.screen()), s.screen()
-    for key, text in ((ord('N'), '17  2 / 42'), (ord('N'), '35  2 / 34'),
-                      (ord('P'), '17  2 / 42')):
-        s.m.m[lbl['testkey']] = key
-        s.m.step()
-        s.run_until(lbl['key_wait'], limit=s.m.cycles + 5_000_000)
-        assert any(text in r for r in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = ord('Q')
-    s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-
-    for opts, expected_text, count in (
-        ({'allocated': 1}, 'buffers in use', 0),
-        ({'status': b'74, DRIVE NOT READY,00,00\0'}, 'Disk initialization failed', 0),
-        ({'failure': 'open'}, 'Communication failed', 0),
-        ({'failure': 'read'}, 'Communication failed', 0),
-        ({'failure': 'initialize'}, 'Communication failed', 0),
-        ({'failure': 'write'}, 'Communication failed', 0),
-        ({'failure': 'job'}, 'Communication failed', 1),
-        ({'cancel_at': 3}, 'Check cancelled; no result', 3),
-    ):
-        align_start()
-        s.m.m[lbl['testkey']] = ord('S')
-        jobs, _ = align_run(**opts)
-        assert len(jobs) == count
-        assert any(expected_text in r for r in s.screen()), s.screen()
-        s.m.m[lbl['testkey']] = ord('Q')
-        s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-
-    s.m.m[lbl['found']] &= ~1
-    align_start()
-    assert any('No drive at selected unit' in r for r in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = ord('Q')
-    s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-    s.m.m[lbl['found']] |= 1
-    print('PASS reference disk assessment, two passes, paging, cancellation and errors')
-
-
     # Full scan: every track is drawn first, then filled in; any key stops it.
     s.m.m[lbl['testkey']] = ord('A')
-    calls = run_disk_tool({lbl['alignment_table_keys']}, fail_track=7,
+    calls = run_disk_tool({lbl['alignment_wait']}, fail_track=7,
                           observed_tracks={3: 4}, table_values={
         1: (8, 8, 0, 8), 2: (1, 3, 2, 3), 4: (4, 5, 4, 5),
         5: (12, 16, 13, 16), 6: (13, 16, 1, 16), 8: (0, 8, 0, 0),
@@ -1799,7 +1634,7 @@ if True:  # the remaining checks cover the overlay-based screens
     runs = [call for call in calls if call[0] in ('run', 'exec')]
     assert len(runs) == 34 and all(call[2:4] == (6, 29) for call in runs)
     assert [call[0] for call in runs] == ['run'] + ['exec'] * 33     # uploaded once
-    assert any(' Done.' == r for r in s.screen()[20:21]), s.screen()
+    assert s.screen()[20] == ' Done', s.screen()
     expected_cells = {
         1: (fmt(1, 1, 100, 0), (5, 5, 5)),
         2: (fmt(2, 2, 33, 66), (5, 2, 7)),
@@ -1822,25 +1657,25 @@ if True:  # the remaining checks cover the overlay-based screens
                     assert s.m.m[0xd800 + row * 40 + col + offset] == color, (track, offset, s.screen())
     assert not any(r.strip() and r.startswith(' 7 ') and '-' not in r[:15] for r in s.screen())
 
-    # Drive keys restart the scan on the new drive; H/S/other keys follow the prompt.
+    # A drive key only changes the drive; Space runs the table again on it.
     s.m.m[lbl['testkey']] = ord('9')
+    s.run_cycles(1_000_000)
+    assert s.m.m[lbl['drv_dev']] == 9 and cell(1)[0] == fmt(1, 1, 100, 0)
+    s.m.m[lbl['testkey']] = ord(' ')
     s.m.step()
     calls = run_disk_tool({lbl['alignment_table_next']})
-    assert s.m.m[lbl['drv_dev']] == 9 and calls[0] == ('open', 9)
+    assert calls[0] == ('open', 9)
     s.m.m[lbl['testkey']] = 0x20
-    run_disk_tool({lbl['alignment_table_keys']})
+    run_disk_tool({lbl['alignment_wait']})
     s.m.m[lbl['testkey']] = ord('8')
-    s.m.step()
-    run_disk_tool({lbl['alignment_table_next']})
+    s.run_cycles(1_000_000)
     assert s.m.m[lbl['drv_dev']] == 8
-    s.m.m[lbl['testkey']] = 0x20
-    run_disk_tool({lbl['alignment_table_keys']})
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
     # Any key stops the scan; a timeout is marked with * in red.
     align_start(cancel_after=3, table_timeout=True)
-    assert s.screen()[20] == ' Stopped.', s.screen()
+    assert s.screen()[20] == ' Stopped', s.screen()
     assert cell(3)[0] == fmt(3, 3, 87, 50, '*', ' '), cell(3)
     assert cell(4)[0] == fmt(4, None, None, None)
     got, row, col = cell(3)
@@ -1875,7 +1710,7 @@ if True:  # the remaining checks cover the overlay-based screens
     s.m.m[lbl['testkey']] = ord('8')
     s.m.step()
     s.run_until(lbl['fileperf_confirm'], limit=s.m.cycles + 5_000_000)
-    s.m.m[lbl['testkey']] = ord('N')
+    s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
     s.m.m[lbl['testkey']] = ord('M')
     s.m.step()

@@ -266,10 +266,9 @@ pstr:
 
 ; Phrases used in many prompts (codes X_EXITS... in print.inc). Each address is
 ; one before its text because pstr advances first.
-ph_exits: .byte "other key exits", 0
 ph_stops: .byte "Any key stops", 0
-phrase_lo: .byte <(ph_exits-1), <(ph_stops-1)
-phrase_hi: .byte >(ph_exits-1), >(ph_stops-1)
+phrase_lo: .byte <(ph_stops-1)
+phrase_hi: .byte >(ph_stops-1)
 PHRASES = phrase_hi-phrase_lo
 
 vid_hex:

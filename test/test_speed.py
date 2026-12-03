@@ -180,9 +180,9 @@ assert rows[1] == ' Limits 295.0 to 305.0 RPM', rows[:3]
 assert any('Speed OK' in r for r in rows), rows
 assert any('Average  299.9' in r for r in rows), rows
 assert any('Min      299.9' in r for r in rows) and any('Max      300.1' in r for r in rows), rows
-assert any('Turns 24' in r for r in rows), rows
+assert any('Turns:      24' in r for r in rows), rows
 assert not any('Spinning' in r or 'Wobble' in r or 'First header' in r for r in rows), rows
-assert any('R again; other key exits' in r for r in rows)
+assert any('Q to exit, Space to repeat' in r for r in rows)
 assert calls[:3] == [('check',), ('init',), ('fetch', 18, 0)] and calls[-1] == ('init',)
 writes = [c for c in calls if c[0] == 'write']
 assert writes == [('write', 0x7c0, bytes((0, 0, 8)))], writes      # no spindle stop, short bursts
@@ -190,7 +190,6 @@ runs = [c for c in calls if c[0] in ('run', 'exec')]
 assert runs == [('run', 3, 31)] + [('exec', 3, 31)] * 5, runs
 assert m.m[lbl['ev_count']] == 24 and m.m[lbl['burst_no']] == 6
 assert screen(m)[23].startswith('Drive  08')
-assert any(r.startswith(' ........!') and '*' in r and r.endswith('!........') for r in rows), rows
 print('PASS healthy running display, once-only parameters and re-initialization')
 
 # --- The figures cover the last ten readings; older readings drop out.
@@ -200,7 +199,7 @@ assert any('Average  300.0' in r for r in rows) and any('Min      300.0' in r fo
 assert any('Speed OK' in r for r in rows), rows
 m, calls = run([([3000] * 8, {})] * 6, stop_after=6)       # 48 readings: only the newest 32 are kept
 assert m.m[lbl['ev_count']] == 32
-assert any('Turns 48' in r for r in screen(m)), screen(m)
+assert any('Turns:      48' in r for r in screen(m)), screen(m)
 print('PASS last-ten window and bounded history')
 
 # --- The latest reading is green in limits, red outside, grey when too slow to trust.
@@ -241,7 +240,7 @@ for opts, text in ((dict(buffers=5), 'Drive buffers in use'), (dict(buffers=3), 
     assert any(text in r for r in screen(m)), screen(m)
     assert calls == [('check',)], calls
 m, calls = run([], present=False)
-assert calls == [] and any('Select drive or any other key' in r for r in screen(m)), screen(m)
+assert calls == [] and any('Q to exit, Space to repeat' in r for r in screen(m)), screen(m)
 # A disk DOS cannot initialize afterwards is a note on the report, not a failure.
 m, calls = run([(steady(18), {})], stop_after=1, resync=4)
 rows = screen(m)
@@ -267,7 +266,7 @@ rows = screen(m)
 assert any('Communication failed' in r for r in rows), rows
 print('PASS communication failures')
 
-# --- Drive change restarts the test.
+# --- A drive key at the end only changes the drive.
 m, calls = run([(steady(18), {})], stop_after=1, keys=[ord('9')], unit=8, until='speed_keys')
 assert m.m[lbl['drv_dev']] == 9, m.m[lbl['drv_dev']]
-print('PASS drive selection restart')
+print('PASS drive selection at the exit prompt')

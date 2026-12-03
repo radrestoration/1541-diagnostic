@@ -112,7 +112,7 @@ prefix = [('open',), ('allocation',), ('write', 0x0e, bytes((35, 0))),
 calls, rows = run()
 assert calls == prefix + [('save-parameters',), ('run', 0x300, 4, payload),
                           ('write', 0x770, bytes(range(16))), ('job', 0xc0, 4)]
-assert rows[0].startswith(' Reverse knock: moving head') and rows[1] == ' Finished.', rows
+assert rows[0].startswith(' Reverse knock: moving head') and rows[1] == ' Done', rows
 assert run(allocated=1)[0] == prefix[:2]
 calls, rows = run(seek_result=3)
 assert calls == prefix and any('seek failed: job $03' in row for row in rows)

@@ -27,10 +27,13 @@ def screen(m):
     return rows
 
 
+writes = []
+
+
 def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
         fail=None, allocated=0, unit=8, outer_error=None, cancel_outer=None,
         init_status=b'00, OK,00,00\0', format_first=False, close_retries=0,
-        format_status=b'00, OK,00,00\0', format_confirm='Y'):
+        format_status=b'00, OK,00,00\0', format_confirm='Y', bad_data=None):
     m = Machine()
     m.m[0x8000:0xc000] = rom
     m.m[0x1000:0x1000 + len(overlay)] = overlay
@@ -51,6 +54,9 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
                     [b'01, FILES SCRATCHED,01,00\0'])
     selected = False
     format_selected = False
+    size = 32768 if format_first else 1024
+    disk = {}
+    header = None
     while m.pc != labels['fileperf_wait']:
         if m.pc == labels['fileperf_confirm'] and not selected:
             m.m[labels['testkey']] = ord('F' if format_first else 'Y')
@@ -58,7 +64,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
         if m.pc == labels['fileperf_format_confirm'] and not format_selected:
             m.m[labels['testkey']] = ord(format_confirm)
             format_selected = True
-        if format_first and format_confirm == 'N' and format_selected and m.pc in (labels['fileperf_confirm'], 0x2000):
+        if format_first and format_confirm == 'Q' and format_selected and m.pc in (labels['fileperf_confirm'], 0x2000):
             return m, calls, outgoing, incoming, screen(m)
         if m.pc == labels['drv_open15']:
             calls.append(('open15',))
@@ -66,10 +72,18 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_read']:
             addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
-            calls.append(('allocation',))
-            m.m[labels['drv_buf']] = allocated
-            m.c = int(fail == 'allocation')
+            if addr in (0x300, 0x380):
+                assert m.a == 128
+                data = bytearray(disk[header][addr - 0x300:addr - 0x300 + 128])
+                if header == bad_data:
+                    data[0] ^= 1
+                m.m[labels['drv_buf']:labels['drv_buf'] + 128] = data
+                m.c = 0
+            else:
+                assert (addr, m.a) == (0x24f, 1)
+                calls.append(('allocation',))
+                m.m[labels['drv_buf']] = allocated
+                m.c = int(fail == 'allocation')
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_status']:
             calls.append(('status',))
@@ -83,7 +97,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
                 m.m[labels['drv_stat']:labels['drv_stat'] + len(format_status)] = format_status
                 m.c = int(fail == 'format-status')
             else:
-                assert m.a == 8
+                assert m.a in (8, 40)
                 calls.append(('status',))
                 value = statuses.pop(0)
                 m.m[labels['drv_stat']:labels['drv_stat'] + len(value)] = value
@@ -97,12 +111,22 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
         elif m.pc == labels['drv_write']:
             addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
             src = m.m[labels['drv_src']] | m.m[labels['drv_src'] + 1] << 8
-            assert (addr, m.m[labels['drv_len']]) == (6, 2)
-            header = tuple(m.m[src:src + 2])
+            length = m.m[labels['drv_len']] | m.m[labels['drv_len'] + 1] << 8
+            if addr == 0x300:
+                assert length == 256
+                buffer = bytes(m.m[src:src + 256])
+            else:
+                assert (addr, length) == (6, 2)
+                header = tuple(m.m[src:src + 2])
             m.c = int(fail == 'outer-write')
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_job']:
-            assert (m.a, m.x) == (0x80, 0)
+            assert m.a in (0x80, 0x90) and m.x == 0
+            if m.a == 0x90:
+                disk[header] = buffer
+                writes.append(header)
+            elif format_first:
+                m.m[labels['sector_state']] = 0
             jobs.append(header)
             calls.append(('job', header))
             m.m[labels['job_res']] = 3 if header == outer_error else 1
@@ -141,7 +165,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             m.a = (incoming & 255) ^ (incoming >> 8)
             if incoming == bad_byte:
                 m.a ^= 0x80
-            eoi = incoming == 1023 and not missing_eoi or incoming == early_eoi
+            eoi = incoming == size - 1 and not missing_eoi or incoming == early_eoi
             m.m[labels['iec_eoi']] = 0x80 if eoi else 0
             incoming += 1
             m.c = int(fail == 'read' and incoming == 5)
@@ -159,7 +183,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             m.o_RTS('imp', None)
         else:
             m.step()
-        assert m.cycles < 10_000_000, hex(m.pc)
+        assert m.cycles < (200_000_000 if format_first else 10_000_000), hex(m.pc)
     return m, calls, outgoing, incoming, screen(m)
 
 
@@ -176,17 +200,31 @@ assert incoming == 1024
 assert ('command', b'S0:DIAG-PERF') in calls
 assert any(row.startswith(' Read and verify') and row.endswith('00:00.0') for row in rows), rows
 assert any(row.startswith(' Delete test file') and row.endswith('OK') for row in rows), rows
-assert any(row.startswith(' Write 1024 bytes') for row in rows) and '' not in rows[3:8], rows
+assert any(row.startswith(' Write 1 KB') for row in rows) and '' not in rows[3:8], rows
 assert [item[1] for item in calls if item[0] == 'job'] == (
     [(1, sec) for sec in range(21)] + [(35, sec) for sec in range(17)])
 assert any(row.startswith(' Read track 1 ') and row.endswith('00:00.0') for row in rows), rows
 assert any(row.startswith(' Read track 35') and row.endswith('00:00.0') for row in rows), rows
-_, calls, _, incoming, rows = run(format_first=True)
+writes.clear()
+_, calls, outgoing, incoming, rows = run(format_first=True)
 assert calls[:4] == [('open15',), ('allocation',), ('command', b'N:DIAG-PERF,DP'),
                      ('format-status', 120)], calls
-assert incoming == 1024 and ('command', b'S0:DIAG-PERF') in calls
-assert any(row.startswith(' Read and verify') and row.endswith('00:00.0') for row in rows), rows
-_, calls, _, incoming, _ = run(format_first=True, format_confirm='N')
+assert incoming == 32768 and ('command', b'S0:DIAG-PERF') in calls
+sent = bytes(byte for channel, byte, eoi in outgoing if channel == 0x61)
+assert sent == bytes(i % 256 ^ (i // 256) for i in range(32768))
+one_pass = ([(35, s) for s in range(17)] + [(18, s) for s in range(2, 19)] +
+            [(1, s) for s in range(21)])
+assert writes == one_pass * 3, writes[:5]
+assert any(row.startswith(' Pass 3 verify') and row.endswith('00:00.0') for row in rows), rows
+assert any('Stress test passed' in row for row in rows), rows
+writes.clear()
+_, _, _, _, rows = run(format_first=True, bad_data=(18, 4))
+assert any('Track 18 sector 4 data differs' in row for row in rows), rows
+assert writes == one_pass and not any('Pass 2' in row for row in rows), rows
+writes.clear()
+_, _, _, _, rows = run(format_first=True, outer_error=(35, 0))
+assert writes == [(35, 0)] and any('Track 35 sector 0 job $03' in row for row in rows), rows
+_, calls, _, incoming, _ = run(format_first=True, format_confirm='Q')
 assert not calls and not incoming
 _, calls, _, incoming, rows = run(format_first=True, allocated=1)
 assert calls == [('open15',), ('allocation',)] and not incoming

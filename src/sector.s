@@ -11,8 +11,9 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
+.import end_passed, end_done, end_failed, end_stopped
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, print_job_media_hint, dos_result, select_drive_key
-.import select_return_wait, print_buffers_busy, buffers_ready, head_unknown_comm, print_digit_hint, res_ok, res_fail_text
+.import select_return_wait, print_buffers_busy, buffers_ready, head_unknown_comm, print_quit_prompt, res_ok, res_fail_text
 .import tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_bol, vid_goto, vid_clrline
 .importzp vid_color
@@ -21,31 +22,36 @@
 .importzp iec_eoi
 .importzp drv_addr, job_res, drv_dev, run_key
 .import drv_buf, drv_stat
-.import key_wait, key_get, key_any, f3_key
+.import key_wait, key_get, key_any
 .importzp testkey
 .import drv_run_set
 .import drv_write_set
 .import page_title
-.export sector_viewer, sector_loop, sector_data, disk_scan, disk_scan_1571, scan_sector, scan_wait
+.export sector_viewer, sector_loop, sector_data, disk_scan, scan_sector, scan_wait
 .export disk_directory, directory_loop, dir_wait
 .exportzp dir_bad, dir_opened, dir_eof, dir_count, badlo, badhi
+.ifndef ROM16
+.export disk_scan_1571
+.endif
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
-.export disk_performance, performance_wait, performance_select_loop
-.export sector_error, sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, sector_fetch, fetch_track
+.export disk_performance, performance_wait
+.export sector_error, sector_check_buffers, sector_init, sector_init_unchecked, sector_job, sector_count, sector_fetch, fetch_track, sector_do_job, format_job
 .exportzp joberr
 .exportzp sector_state, track, sector
 .export disk_bam, bam_loop, bam_wait
-.export fast_format, quick_format, fast_name_loop, fast_id_loop, fast_confirm, fast_wait
-.export alignment_check, alignment_results, alignment_wait
-.export alignment_table_next, alignment_table_keys
+.export fast_format, quick_format, fast_confirm, fast_wait, format_command, format_command_end
+.export alignment_check, alignment_wait
+.export alignment_table_next
 .export align_read_track, align_center
 .exportzp align_done
+.ifndef ROM16
 .export pl_ciatest, pl_ciatest_end
+.endif
 
 
 ; Content rows 1-21 hold entries; row 22 holds the page prompt.
-DIR_LINES = 21
+DIR_LINES = 20
 
 .segment "ZEROPAGE"
 track:  .res 1
@@ -72,20 +78,16 @@ dir_bad: .res 1
 dir_value: .res 2
 dir_digit: .res 1
 dir_started: .res 1
-format_job: .res 1
 perf_minutes: .res 1
 perf_seconds: .res 1
 perf_tenths: .res 1
+perf_end: .res 1
 bam_page: .res 1
 bam_bits: .res 1
 bam_bit: .res 1
 bam_free: .res 1
 bam_side: .res 1
 bam_double: .res 1
-align_page: .res 1
-align_pass: .res 1
-align_bad: .res 1
-align_track_bad: .res 1
 align_done: .res 1
 align_row: .res 1
 align_percent_lo: .res 1
@@ -95,20 +97,17 @@ align_percent_value: .res 1
 align_percent_flag: .res 1
 align_percent_kind: .res 1
 align_scratch: .res 1
-fast_name_len: .res 1
-fast_id_len: .res 1
 fast_quick: .res 1
+format_job: .res 1
 
 .segment "BSS"
 header: .res 2
-fast_command: .res 21
 scan_tbad: .res 1
 scan_ft: .res 1
 scan_fs: .res 1
 scan_fj: .res 1
 scan_row: .res 1
 bam_counts: .res 35
-align_counts: .res 35
 align_params: .res 4
 align_loaded: .res 1
 
@@ -166,7 +165,8 @@ sector_draw:
         jsr vid_dec8
         PRINTLN "/4"
         PRINTLNC C_GREY, " T/U track  S/A sector  R read"
-        PRINTLN {" N/P page  M layout  ", X_EXITS}
+        PRINTLN " N/P page  M layout"
+        jsr print_quit_prompt
         lda state
         cmp #1
         jeq @data
@@ -565,7 +565,8 @@ dir_page:
         jcc @line
         jsr iec_untalk
         jcs dir_error
-        PRINT {" N next page; ", X_EXITS}
+        PRINT " N next page"
+        jsr print_quit_prompt
 directory_loop:
         jsr key_wait
         jsr select_drive_key
@@ -582,8 +583,10 @@ directory_loop:
         jcs dir_error
         jmp disk_directory
 :
+        cmp #'Q'
+        beq dir_exit
         cmp #'N'
-        bne dir_exit
+        bne directory_loop
         jsr dir_talk
         jcs dir_error
         jmp dir_page
@@ -656,7 +659,7 @@ dir_error:
         jsr vid_nl
         lda dir_bad
         beq :+
-        PRINTLNC C_RED, " Invalid or truncated directory."
+        PRINTLNC C_RED, " Invalid or truncated directory"
         jmp :++
 :
         jsr comm_fail
@@ -690,7 +693,7 @@ disk_bam:
         lda sector_data+2
         cmp #$41
         beq :+
-        PRINTLNC C_RED, " Unsupported BAM format."
+        PRINTLNC C_RED, " Unsupported BAM format"
         jmp bam_wait
 :
         lda #0
@@ -839,7 +842,8 @@ bam_draw:
         beq @footer
         jmp @track
 @footer:
-        PRINTC C_GREY, {" N/P page  A/B side  ", X_EXITS}
+        PRINTC C_GREY, " N/P page  A/B side"
+        jsr print_quit_prompt
 bam_loop:
         jsr key_wait
         jsr select_drive_key
@@ -856,8 +860,10 @@ bam_loop:
         inc bam_page
         jmp bam_draw
 @previous:
+        cmp #'Q'
+        beq @exit
         cmp #'P'
-        bne @exit
+        bne bam_loop
         lda bam_page
         beq bam_loop
         dec bam_page
@@ -870,7 +876,7 @@ bam_loop:
         lda bam_double
         bne :+
         jsr vid_nl
-        PRINTLNC C_RED, " Disk is not marked double-sided."
+        PRINTLNC C_RED, " Disk is not marked double-sided"
         jmp bam_loop
 :
         PAGE "BAM Side 2"
@@ -895,142 +901,44 @@ bam_wait:
 
 fast_format:
         lda #0
-        sta fast_quick
-        beq fast_start
+        beq fast_set
 quick_format:
         lda #1
+fast_set:
         sta fast_quick
 fast_start:
-        lda #0
-        sta fast_name_len
-        sta fast_id_len
-        lda #'N'
-        sta fast_command
-        lda #':'
-        sta fast_command+1
-fast_name_draw:
-        jsr fast_page
-        jsr sel_present
+        lda fast_quick
+        bne :+
+        PAGE "DOS Format"
+        PRINTLNC C_RED, " Formats the disk; erases all data"
+        jmp @named
+:       PAGE "Quick Format"
+        PRINTLNC C_RED, " Erases all files on a formatted disk"
+@named: jsr sel_present
         bne :+
         jsr select_return_wait
-        bcs fast_start
+        jcs fast_start
         rts
-:
-        PRINTC C_GREY, " Name: "
-        jsr print_fast_name
-        jsr fast_entry_keys
-fast_name_loop:
-        jsr fast_key
-        jcs fast_start
-        cmp #$03
-        beq @exit
-        cmp #$14
-        beq @delete
-        cmp #$0D
-        beq @accept
-        jsr fast_valid_char
-        bcs fast_name_loop
-        ldx fast_name_len
-        cpx #16
-        bcs fast_name_loop
-        sta fast_command+2,x
-        inc fast_name_len
-        jmp fast_name_draw
-@delete:
-        lda fast_name_len
-        beq fast_name_loop
-        dec fast_name_len
-        jmp fast_name_draw
-@accept:
-        lda fast_name_len
-        beq fast_name_loop
-        lda #0
-        sta fast_id_len
-        lda fast_quick
-        jne fast_quick_accept
-        jmp fast_id_draw
-@exit:  rts
-
-fast_id_draw:
-        jsr fast_page
-        PRINTC C_GREY, " Name: "
-        jsr print_fast_name
-        PRINT " ID (2 characters): "
-        ldx #0
-@id:   cpx fast_id_len
-        beq :+
-        lda fast_command+19,x
-        jsr vid_putc
-        inx
-        bne @id
-:
-        jsr vid_nl
-        jsr fast_entry_keys
-fast_id_loop:
-        jsr fast_key
-        jcs fast_start
-        cmp #$03
-        jeq fast_exit
-        cmp #$14
-        beq @delete
-        cmp #$0D
-        beq @accept
-        jsr fast_valid_char
-        bcs fast_id_loop
-        ldx fast_id_len
-        cpx #2
-        bcs fast_id_loop
-        sta fast_command+19,x
-        inc fast_id_len
-        jmp fast_id_draw
-@delete:
-        lda fast_id_len
-        beq fast_id_loop
-        dec fast_id_len
-        jmp fast_id_draw
-@accept:
-        lda fast_id_len
-        cmp #2
-        bne fast_id_loop
-        ldx fast_name_len
-        lda #','
-        sta fast_command+2,x
-        lda fast_command+19
-        sta fast_command+3,x
-        lda fast_command+20
-        sta fast_command+4,x
-fast_quick_accept:              ; what will be sent, without the entry hints
-        jsr fast_page
-        PRINTC C_GREY, " Name: "
-        jsr print_fast_name
-        lda fast_quick
-        bne @named
-        PRINT " ID: "
-        lda fast_command+19
-        jsr vid_putc
-        lda fast_command+20
-        jsr vid_putc
-        jsr vid_nl
-@named: jsr vid_nl
-        PRINTLNC C_RED, {" Y erases the disk; ", X_EXITS}
+:       PRINTLNC C_GREY, " Disk name DIAGNOSTIC"
+        PRINTLNC C_RED, " Y to start"
+        jsr print_quit_prompt
 fast_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs fast_start
+        cmp #'Q'
+        jeq fast_exit
         cmp #'Y'
-        jne fast_exit
+        bne fast_confirm
         jsr buffers_ready
-        jcs fast_wait
-        lda fast_name_len
-        clc
-        adc #2
-        ldx fast_quick
+        jcs fast_failed
+fast_send:
+        lda fast_quick
         bne :+
-        adc #3
-:       ldx #<fast_command
-        ldy #>fast_command
-        jsr drv_command
-        bcs @comm
+        DRV_CMD format_command, format_command_end
+        jmp @sent
+:       DRV_CMD format_command, format_command_end-3
+@sent:  jcs @comm
         PRINTC C_GREY, " Formatting"     ; the wait adds dots to this line
         lda #120
         jsr drv_wait_status
@@ -1043,71 +951,32 @@ fast_confirm:
         cmp #'0'
         bne @dos_error
         jsr res_ok
+        jsr end_done
         jmp fast_wait
 @dos_error:
-        jsr res_fail_text
+        lda fast_quick          ; a quick format needs a CBM-formatted disk:
+        beq @show               ; if it fails, format the whole disk instead
+        lda #0
+        sta fast_quick
+        jsr vid_bol
+        PRINTLNC C_YELL, " Quick format failed; full format"
+        jmp fast_send
+@show:  jsr res_fail_text
         PRINTC C_RED, " DOS status: "
         jsr print_stat
-        jmp fast_wait
+        jmp fast_failed
 @comm:  jsr vid_bol
         jsr comm_fail
+fast_failed:
+        jsr end_failed
 fast_wait:
         jsr select_return_wait
         jcs fast_start
 fast_exit: rts
 
-fast_entry_keys:
-        PRINTLN " RETURN accepts; STOP exits"
-        jmp print_digit_hint
-
-; Title and what the format does.
-fast_page:
-        lda fast_quick
-        bne :+
-        PAGE "DOS Format"
-        PRINTLNC C_RED, " Formats the whole disk; erases all."
-        rts
-:       PAGE "Quick Format"
-        PRINTLNC C_RED, " Erases all files on a formatted disk."
-        rts
-
-print_fast_name:
-        ldx #0
-@name:  cpx fast_name_len
-        beq @end
-        lda fast_command+2,x
-        jsr vid_putc
-        inx
-        bne @name
-@end:   jmp vid_nl
-
-; Carry means drive changed; F3 escapes the four drive-selection digits.
-fast_key:
-        jsr key_wait
-        cmp #$86
-        bne @select
-        jsr f3_key
-        clc
-        rts
-@select:
-        jmp select_drive_key
-fast_valid_char:
-        cmp #' '
-        bcc @bad
-        cmp #$60
-        bcs @bad
-        cmp #','
-        beq @bad
-        cmp #':'
-        beq @bad
-        cmp #'*'
-        beq @bad
-        cmp #'?'
-        beq @bad
-        clc
-        rts
-@bad:   sec
-        rts
+; The disk name and ID used by every format; a quick format sends the name only.
+format_command: .byte "N:DIAGNOSTIC,DI"
+format_command_end:
 
 alignment_check:
         PAGE "Alignment Check"
@@ -1118,23 +987,23 @@ alignment_check:
         PRINT " Reading disk"
         jsr sector_init
         bcc :+
-        jsr align_msgs
+        jsr alignment_title
         jsr sector_error
-        jmp alignment_wait
+        jmp alignment_failed
 :
         lda #18
         jsr fetch_track
         bcc :+
-        jsr align_msgs
+        jsr alignment_title
         jsr sector_error
-        jmp alignment_wait
+        jmp alignment_failed
 :
         lda sector_data+2
         cmp #$41
         beq :+
-        jsr align_msgs
-        PRINTLNC C_RED, " Unsupported disk format."
-        jmp alignment_wait
+        jsr alignment_title
+        PRINTLNC C_RED, " Unsupported disk format"
+        jmp alignment_failed
 :
         lda sector_data+$a3
         sta align_params+2
@@ -1167,9 +1036,9 @@ alignment_table_next:
         lda state
         cmp #3
         bne @unreadable
-        jsr align_msgs
+        jsr alignment_title
         jsr comm_fail
-        jmp alignment_wait
+        jmp alignment_failed
 @unreadable:
         ldx align_done
         lda #0
@@ -1182,9 +1051,9 @@ alignment_table_next:
 @positioned:
         DRV_WRITE align_params, DRV_PARAM, 4
         bcc :+
-        jsr align_msgs
+        jsr alignment_title
         jsr comm_fail
-        jmp alignment_wait
+        jmp alignment_failed
 :
         RUN_SET align_payload, align_payload_end, $0400, 6, 29
         lda align_loaded        ; DOS jobs leave $0400 alone: upload only once
@@ -1196,9 +1065,9 @@ alignment_table_next:
         bne @ran                ; (carry is still clear)
 @again: jsr drv_run_exec
 @ran:   bcc :+
-        jsr align_msgs
+        jsr alignment_title
         jsr head_unknown_comm
-        jmp alignment_wait
+        jmp alignment_failed
 :
         ldx align_done
         lda drv_buf+26
@@ -1241,21 +1110,13 @@ alignment_table_next:
 @up:    jsr key_any
         bne @up
         jsr align_msgs
-        PRINT " Stopped."
+        jsr end_stopped
         jmp alignment_table_done
 @finished:
         jsr align_msgs
-        PRINT " Done."
+        jsr end_done
 alignment_table_done:
-        jsr vid_nl
-        PRINT {" S reads  ", X_EXITS}
-alignment_table_keys:
-        jsr key_wait
-        jsr select_drive_key
-        jcs alignment_check
-        cmp #'S'
-        jeq alignment_sectors
-        rts
+        jmp alignment_wait
 
 ; Rows 20-22 are scratch: result, hint and a progress line.
 align_msgs:
@@ -1408,132 +1269,11 @@ alignment_cell:
         pla
         jmp alignment_table_percent
 
-alignment_sectors:
-        jsr sel_present
-        jeq alignment_check
-        PAGE "Reference Disk Check"
-        PRINTLNC C_GREY, " Initializing disk"
-        jsr sector_init
-        bcc :+
-        jsr sector_error
-        jmp alignment_wait
-:
-        lda #0
-        sta align_bad
-        sta align_track_bad
-        lda #1
-        sta track
-align_track:
-        lda #0
-        sta sector
-        sta align_pass
-        sta align_track_bad
-        PRINTC C_GREY, " Track "
-        lda track
-        jsr vid_dec8
-        jsr vid_nl
-alignment_job:
-        jsr sector_job
-        bcc @read_done
-        lda state
-        cmp #3
-        bne @bad
-        jsr comm_fail
-        jmp alignment_wait
-@bad:  inc align_track_bad
-        lda #1
-        sta align_bad
-@read_done:jsr key_get
-        jsr select_drive_key
-        jcs alignment_check
-        cmp #0
-        bne @cancel
-        inc sector
-        jsr sector_count
-        cmp sector
-        bne alignment_job
-        lda align_pass
-        bne @track_done
-        inc align_pass
-        lda #0
-        sta sector
-        jmp alignment_job
-@track_done:
-        ldx track
-        dex
-        lda align_track_bad
-        sta align_counts,x
-        inc track
-        lda track
-        cmp #36
-        jne align_track
-        lda #0
-        sta align_page
-        jmp alignment_results
-@cancel:
-        jsr vid_nl
-        PRINTLNC C_YELL, " Check cancelled; no result."
-        jmp alignment_wait
-
-alignment_results:
-        PAGE "Reference Disk Read Results"
-        lda align_bad
-        beq :+
-        PRINTC C_RED, " Errors: alignment or media/drive fault."
-        jmp :++
-:
-        PRINTC C_GREY, " No read errors; alignment not proven."
-:
-        jsr vid_nl
-        PRINTLN " Tr Failed read jobs (two passes)"
-        lda align_page
-        asl
-        asl
-        asl
-        asl
-        clc
-        adc #1
-        sta track
-        lda #16
-        sta rows
-@line:  PRINT " "
-        lda track
-        jsr vid_dec8
-        PRINT "  "
-        ldx track
-        dex
-        lda align_counts,x
-        jsr vid_dec8
-        PRINT " / "
-        jsr sector_count
-        asl
-        jsr vid_dec8
-        jsr vid_nl
-        inc track
-        lda track
-        cmp #36
-        beq @footer
-        dec rows
-        bne @line
-@footer:
-        PRINT {" N/P page; ", X_EXITS}
-@key:   jsr key_wait
-        jsr select_drive_key
-        jcs alignment_check
-        cmp #'N'
-        bne @previous
-        lda align_page
-        cmp #2
-        beq @key
-        inc align_page
-        jmp alignment_results
-@previous:
-        cmp #'P'
-        bne align_exit
-        lda align_page
-        beq @key
-        dec align_page
-        jmp alignment_results
+alignment_title:
+        PAGE "Alignment Check"
+        rts
+alignment_failed:
+        jsr end_failed
 alignment_wait:
         jsr select_return_wait
         jcs alignment_check
@@ -1637,9 +1377,11 @@ alignment_table_percent:
 align_payload:
         .incbin "../build/align.bin"
 align_payload_end:
+.ifndef ROM16
 pl_ciatest:
         .incbin "../build/ciatest.bin"
 pl_ciatest_end:
+.endif
 .segment "CODE"
 
 ; Unsigned 16-bit decimal, without leading zeroes.
@@ -1689,19 +1431,20 @@ dir_tens_hi: .byte >10000, >1000, >100, >10, >1
 
 .segment "OVERLAY"
 ; A full DOS format establishes sector headers and a valid empty filesystem.
-; Read each formatted sector into buffer 0, write it back, then verify it. Progress is
+; Then read every sector into buffer 0. Progress is
 ; the error scan's track grid; messages and dots use rows 20-22.
 slow_format:
         PAGE "Slow Format"
         jsr sel_present
         jeq format_wait
-        PRINTLNC C_RED, " Erases all data on the disk."
-        PRINTLNC C_GREY, " DOS formats it (DIAGNOSTIC,DI), then"
-        PRINTLN " every sector is read, written back"
-        PRINTLN2 " and verified."
-        PRINTLN " Y  35 tracks"
-        PRINTLN " B  70 tracks (1571, both sides)"
-        PRINTLN {" Any ", X_EXITS}
+        PRINTLNC C_RED, " Erases all data on the disk"
+        PRINTLNC C_GREY, " DOS formats it, then every sector is"
+        PRINTLN2 " read back, track by track."
+        PRINTLNC C_RED, " Y to start, 35 tracks"
+.ifndef ROM16
+        PRINTLNC C_RED, " B to start, 70 tracks (1571)"
+.endif
+        jsr print_quit_prompt
 format_confirm:
         jsr key_wait
         jsr select_drive_key
@@ -1709,15 +1452,19 @@ format_confirm:
         ldx #35
         cmp #'Y'
         beq format_begin
+.ifndef ROM16
         ldx #70
         cmp #'B'
         beq format_begin
+.endif
+        cmp #'Q'
+        bne format_confirm
         rts
 
 format_begin:
         stx track_limit
         jsr buffers_ready
-        jcs format_wait
+        jcs format_failed
         PAGE "Slow Format"
         jsr scan_grid
         jsr align_msgs
@@ -1736,7 +1483,7 @@ format_begin:
         cmp #'0'
         jne format_dos_error
         jsr align_msgs
-        PRINT {" Verifying. ", X_STOPS, "."}
+        PRINT {" Reading every sector. ", X_STOPS, "."}
         lda #1
         sta track
         lda #0
@@ -1744,17 +1491,8 @@ format_begin:
 
 format_track:
         jsr scan_mark
-        jsr align_dots
 format_sector:
         lda #$80
-        sta format_job
-        jsr sector_do_job
-        jcs format_error
-        lda #$90
-        sta format_job
-        jsr sector_do_job
-        jcs format_error
-        lda #$A0
         sta format_job
         jsr sector_do_job
         jcs format_error
@@ -1774,11 +1512,11 @@ format_sector:
         bcc format_track
         beq format_track
         jsr align_msgs
-        PRINTLNC C_GREEN, " Done: every sector verified."
+        jsr end_done
         jmp format_wait
 format_cancel_after:
         jsr align_msgs
-        PRINTLNC C_YELL, " Stopped; the disk is formatted."
+        jsr end_stopped
         jmp format_wait
 format_error:
         lda state
@@ -1797,37 +1535,26 @@ format_error:
         PRINT " S"
         lda sector
         jsr vid_dec8
-        PRINT " "
-        lda format_job
-        cmp #$80
-        beq @read
-        cmp #$90
-        beq @write
-        PRINT "verify"
-        jmp @code
-@read:  PRINT "read"
-        jmp @code
-@write: PRINT "write"
-@code:  PRINT " job error $"
+        PRINT " read job error $"
         lda joberr
         jsr vid_hex
         jsr vid_nl
-        jmp format_wait
+        jmp format_failed
 format_dos_error:
         jsr align_msgs
         PRINTC C_RED, " Format failed: "
         jsr print_stat
-        jmp format_wait
+        jmp format_failed
 format_comm:
         jsr align_msgs
         jsr comm_fail
+format_failed:
+        jsr end_failed
 format_wait:
         jsr select_return_wait
         jcs slow_format
         rts
 
-format_command: .byte "N:DIAGNOSTIC,DI"
-format_command_end:
 .segment "CODE"
 
 ; DOS validate rebuilds allocation information and can remove unclosed files.
@@ -1837,27 +1564,31 @@ disk_validate:
         bne @warning
         jmp validate_wait
 @warning:
-        PRINTLNC C_RED, " Validate changes the disk."
+        PRINTLNC C_RED, " Changes the disk"
         PRINTLN " Unclosed files may be removed."
         PRINTLN " Close all drive files first."
-        PRINTLNC C_GREY, {" Y validates; ", X_EXITS}
+        PRINTLNC C_GREY, " Y to start"
+        jsr print_quit_prompt
 validate_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs disk_validate
         cmp #'Y'
-        beq :+
+        beq @go
+        cmp #'Q'
+        bne validate_confirm
         rts
-:
+@go:
         jsr buffers_ready
-        jcs validate_wait
+        jcs validate_failed
         DRV_CMD validate_command, validate_command_end
         bcs @comm
         lda #120
         jsr dos_result
         jcc validate_wait
 @comm:  jsr comm_fail
-        jmp validate_wait
+validate_failed:
+        jsr end_failed
 validate_wait:
         jsr select_return_wait
         jcs disk_validate
@@ -1879,7 +1610,7 @@ disk_performance:
         jsr sector_init
         bcc @ready
         jsr sector_error
-        jmp performance_wait
+        jmp performance_failed
 @ready:
         lda #18
         sta track
@@ -1908,10 +1639,12 @@ performance_loop:
         lda joberr
         jsr vid_hex
         jsr vid_nl
-        jmp @summary
+        lda #1
+        bne @end
 @communication:
         jsr comm_fail
-        jmp @summary
+        lda #1
+        bne @end
 @success:
         inc sector
         jsr key_get
@@ -1919,10 +1652,11 @@ performance_loop:
         lda sector
         cmp #19
         bne performance_loop
-        jmp @summary
+        lda #0
+        beq @end
 @cancel:
-        PRINTLNC C_YELL, " Read cancelled."
-@summary:
+        lda #2
+@end:   sta perf_end
         PRINTC C_GREY, " Sectors read: "
         lda sector
         jsr vid_dec8
@@ -1942,24 +1676,23 @@ performance_loop:
         adc #'0'
         jsr vid_putc
         jsr vid_nl
+        lda perf_end
+        bne :+
+        jsr end_passed
+        jmp performance_wait
+:       cmp #2
+        bne performance_failed
+        jsr end_stopped
+        jmp performance_wait
+performance_failed:
+        jsr end_failed
 performance_wait:
         jsr select_return_wait
-        jcs performance_selected
+        jcs disk_performance
         rts
 performance_title:
         PAGE "Timed Disk Read"
         rts
-performance_selected:
-        jsr performance_title
-        PRINTLNC C_GREY, {" T runs test; ", X_EXITS}
-performance_select_loop:
-        jsr key_wait
-        jsr select_drive_key
-        bcs performance_selected
-        cmp #'T'
-        bne @exit
-        jmp disk_performance
-@exit:  rts
 
 ; Read every sector without writing to disk; any key stops. One cell per track,
 ; like the alignment table: the track number, then OK or the bad-sector count.
@@ -1968,9 +1701,11 @@ disk_scan:
         lda #35
         sta track_limit
         jmp scan_setup
+.ifndef ROM16
 disk_scan_1571:
         lda #70
         sta track_limit
+.endif
 scan_setup:
         jsr scan_title
         jsr sel_present
@@ -1983,7 +1718,7 @@ scan_setup:
         jcc scan_start
         jsr scan_title          ; start again on a clean page, then the reason
         jsr sector_error
-        jmp scan_wait
+        jmp scan_failed
 
 scan_start:
         lda #0
@@ -2004,9 +1739,9 @@ scan_sector:
         lda state
         cmp #3
         bne @bad
-        jsr align_msgs
+        jsr scan_title
         jsr comm_fail
-        jmp scan_wait
+        jmp scan_failed
 @bad:   inc badlo
         bne :+
         inc badhi
@@ -2041,15 +1776,10 @@ scan_cancel:
 scan_report:
         pha
         jsr align_msgs
-        pla
-        beq :+
-        PRINTC C_YELL, " Stopped."
-        jmp @count
-:       PRINTC C_GREY, " Done."
-@count: lda badlo
+        lda badlo
         ora badhi
         bne :+
-        PRINTC C_GREEN, " No bad sectors."
+        PRINTC C_GREEN, " No bad sectors"
         jmp @end
 :       PRINTC C_RED, " Bad: "
         lda badlo
@@ -2067,18 +1797,20 @@ scan_report:
         lda scan_fj
         jsr vid_hex
 @end:   jsr vid_nl
+        pla
+        beq :+
+        jsr end_stopped
+        jmp scan_wait
+:       lda badlo
+        ora badhi
+        bne scan_failed
+        jsr end_passed
+        jmp scan_wait
+scan_failed:
+        jsr end_failed
 scan_wait:
         jsr select_return_wait
-        bcs scan_selected
-        rts
-scan_selected:
-        jsr scan_title
-        PRINTLNC C_GREY, {" R scans; ", X_EXITS}
-        jsr key_wait
-        jsr select_drive_key
-        bcs scan_selected
-        cmp #'R'
-        jeq scan_setup
+        jcs scan_setup
         rts
 
 scan_title:
