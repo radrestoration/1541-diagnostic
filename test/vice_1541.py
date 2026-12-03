@@ -20,7 +20,7 @@ def digest(path):
 
 
 def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra=(),
-            program=("-cartcrt", str(ROOT / "diag.crt"))):
+            program=("-cartcrt", str(ROOT / "1541-diagnostic.crt"))):
     lines = []
     number = 0
 

@@ -1,8 +1,8 @@
 # Drive diagnostic cartridge.
-#   make             build diag.crt (EasyFlash CRT) in build/
+#   make             build 1541-diagnostic.crt (EasyFlash CRT) in build/
 #   make test        host tests on the 6502 simulator (no emulator needed)
 #   make vice-test   headless VICE 1541 integration run (needs x64sc and c1541)
-#   make clean       remove build/ and diag.crt
+#   make clean       remove build/ and 1541-diagnostic.crt
 #   make release     versioned zip + SHA256SUMS -> build/release/ (committed tree only)
 #   make publish TAG=v0.1.0   tag, push the tag, GitHub release (gh); DRY=1 previews
 # Needs cc65 (CC65_HOME), python3 and VICE'"'"'s cartconv.
@@ -18,7 +18,7 @@ DRIVES ?= DRIVES
 PAYLOADS := romcrc ramtest_a ramtest_b viatest led ciamon ciatest mech
 SRCS := main iec drv video keys c64test sector
 
-all: diag.crt
+all: 1541-diagnostic.crt
 
 # Regenerated only when the local ROM images change; a fresh clone uses the committed file.
 src/refs.inc: $(wildcard $(DRIVES)/dos*.bin)
@@ -87,22 +87,22 @@ build/easyboot.bin: src/easyboot.s test/easyboot.cfg
 build/easyflash.bin: build/diag.bin build/overlay.bin build/fileoverlay.bin build/speedoverlay.bin build/easyboot.bin build/ramtest_a.bin build/ramtest_b.bin tools/mkeasy.py
 	python3 tools/mkeasy.py build/diag.bin build/easyboot.bin build/ramtest_a.bin build/ramtest_b.bin build/overlay.bin build/fileoverlay.bin build/speedoverlay.bin $@
 
-diag.crt: build/easyflash.bin
+1541-diagnostic.crt: build/easyflash.bin
 	cartconv -t easy -i build/easyflash.bin -o $@ -n "DRIVE DIAGNOSTIC"
 
 # The RPM arithmetic on its own, for the host tests.
 build/rpm_test.bin: build/rpm_math.o test/rpm.cfg
 	$(LD65) -C test/rpm.cfg -Ln build/rpm_test.lbl -o $@ build/rpm_math.o
 
-# 16 KB ROM build (One ROM): no 1571 or CIA features, program packed (tools/lzpack.py).
+# 16 KB ROM build (One ROM): the whole program, packed (tools/lzpack.py).
 
-rom16: diag.crt
+rom16: 1541-diagnostic.crt
 	CA65='$(CA65)' LD65='$(LD65)' sh tools/rom16.sh $(OBJS)
 
 rom16-test: rom16
 	python3 -I test/vice_rom16.py
 
-test: diag.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin
+test: 1541-diagnostic.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin
 	python3 -I test/test_ramtest.py
 	python3 -I test/test_keys.py
 	python3 -I test/test_menu.py
@@ -125,11 +125,11 @@ test: diag.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin
 	bash test/test_run.sh
 
 # Needs headless VICE (x64sc) and c1541; uses temporary disk images only.
-vice-test: diag.crt
+vice-test: 1541-diagnostic.crt
 	python3 -I test/vice_1541.py
 
 clean:
-	rm -rf build diag.crt
+	rm -rf build 1541-diagnostic.crt
 
 # --- Releases ------------------------------------------------------------
 # make release                  the zip named with the version, plus VERSION.txt inside it
@@ -151,10 +151,10 @@ release: ## versioned zip + SHA256SUMS -> build/release/ (refuses uncommitted ch
 	@git diff --quiet HEAD -- || { echo "release: uncommitted changes - commit first"; exit 1; }
 	@test -z "$$(git ls-files --others --exclude-standard)" || { echo "release: untracked files - commit or remove them"; exit 1; }
 	$(MAKE) clean
-	$(MAKE) diag.crt
+	$(MAKE) 1541-diagnostic.crt
 	@rm -rf build/release && mkdir -p build/release
 	@printf '%s\n' "$(NAME) $(VERSION)" "commit $$(git rev-parse HEAD)" "built $$(date -u +%Y-%m-%dT%H:%MZ)" > build/release/VERSION.txt
-	$(ZIP) -j -X -q build/release/$(NAME)-$(VERSION).zip diag.crt README.md LICENSE build/release/VERSION.txt
+	$(ZIP) -j -X -q build/release/$(NAME)-$(VERSION).zip 1541-diagnostic.crt README.md LICENSE build/release/VERSION.txt
 	cd build/release && sha256sum *.zip > SHA256SUMS
 	@ls -l build/release
 

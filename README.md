@@ -47,7 +47,7 @@ The pictures in `screenshots/` come from real runs in VICE with the real 1541 RO
 - For emulator runs and the VICE tests: VICE (`x64sc`, `c1541`).
 
 ```
-make             # build diag.crt (EasyFlash)
+make             # build 1541-diagnostic.crt (EasyFlash)
 make test        # host tests on the 6502 simulator; no emulator needed
 make vice-test   # headless VICE 1541 integration run on temporary disk images
 make clean
@@ -55,14 +55,13 @@ make release     # versioned zip + SHA256SUMS in build/release/ (committed tree 
 make publish TAG=v0.1.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
 ```
 
-`DRIVES/` (reference drive ROM images) and `orig/` (the Jani cartridge, as a
-behaviour reference) are local, git-ignored material. `DRIVES/` is needed to
+`DRIVES/` (reference drive ROM images) is local, git-ignored material. It is needed to
 regenerate the ROM checksums (`tools/mkrefs.py` makes `src/refs.inc`) and as the
 emulator's drive ROMs. No ROM bytes are embedded in the cartridge.
 
 ## Running
 
-On hardware, write `diag.crt` to an EasyFlash-compatible cartridge, connect the
+On hardware, write `1541-diagnostic.crt` to an EasyFlash-compatible cartridge, connect the
 drive(s), and power the C64 on. Units 8-11 are probed at start-up.
 
 In VICE: `./run.sh [1541|1542|1570|1571]` starts VICE with true-drive emulation and
@@ -293,14 +292,13 @@ See [NOTES.md](NOTES.md) for how it works and for the hard-won protocol facts.
 ## 16 KB ROM build
 
 `make rom16` builds a version to run from the C64's ROM sockets, for example on a One ROM,
-instead of from a cartridge. It leaves out the 1571 features (menu **G**, **7**, **6** and
-the 70-track slow format); the EasyFlash cartridge keeps everything.
+instead of from a cartridge. It has the same features as the EasyFlash cartridge.
 
 | File | Replaces |
 |---|---|
-| `build/diag16.bin` (16 KB) | a combined BASIC + KERNAL ROM (BASIC half first) |
-| `build/diag16-a000.bin` (8 KB) | the BASIC ROM |
-| `build/diag16-e000.bin` (8 KB) | the KERNAL ROM |
+| `build/1541-diagnostic.bin` (16 KB) | a combined BASIC + KERNAL ROM (BASIC half first) |
+| `build/1541-diagnostic-a000.bin` (8 KB) | the BASIC ROM |
+| `build/1541-diagnostic-e000.bin` (8 KB) | the KERNAL ROM |
 
 Both halves are needed. The C64 starts straight into the diagnostic; BASIC and the KERNAL
 are not available while it is installed. Tested in VICE only (`make rom16-test`), not on

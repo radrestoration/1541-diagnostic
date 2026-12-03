@@ -14,7 +14,7 @@ for line in (R / "rom/diag.lbl").read_text().splitlines():
     fields = line.split()
     if len(fields) == 3:
         v.labels[fields[2].lstrip(".")] = int(fields[1], 16)
-ROM = ("-basic", str(R / "diag16-a000.bin"), "-kernal", str(R / "diag16-e000.bin"))
+ROM = ("-basic", str(R / "1541-diagnostic-a000.bin"), "-kernal", str(R / "1541-diagnostic-e000.bin"))
 
 with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
     tmp = Path(directory)
@@ -42,3 +42,9 @@ with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
     r = run("file", [("W", "fileperf_confirm"), ("Y", "fileperf_wait")], {"fp_failed": 1})
     assert r["fp_failed"] == b"\0", r
     print("PASS 16 KB ROM: file overlay, file performance", flush=True)
+    # the 1571 pages are in this build too (the CIA page refuses a 1541 by its ROM)
+    v.labels["screen"] = 0x400
+    r = run("cia", [("6", "cia_wait")], {"screen": 400})
+    shown = "".join(chr(c + 96 if 1 <= c <= 26 else c) for c in (b & 127 for b in r["screen"]))
+    assert "Unknown or unsupported ROM" in shown, shown
+    print("PASS 16 KB ROM: 1570/1571 CIA page checks the drive ROM", flush=True)

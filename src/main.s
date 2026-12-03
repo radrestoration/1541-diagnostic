@@ -33,9 +33,7 @@
 .import sector_viewer, disk_scan, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
 .import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
 .import speed_test
-.ifndef ROM16
 .import disk_scan_1571, pl_ciatest, pl_ciatest_end
-.endif
 .importzp sector_state
 .import drv_run_set, drv_write_set, drv_seek
 
@@ -69,9 +67,7 @@ ovl_pages: .res 1
 ; to press menu/function keys (our keyboard scan bypasses the KERNAL).
 .export end_passed, end_done, end_failed, end_stopped
 .export bl_wait, menu_wait, ui_tick, head_loop, draw_screen, page_title, sel_present, command_loop, command_confirm
-.ifndef ROM16
 .export mode1571_loop, cia_wait, cia_active_prompt, cia_active_confirm, cia_active_wait
-.endif
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
 .export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, print_quit_prompt, buffers_ready_res
@@ -180,12 +176,10 @@ draw_menu:
         PRINTLN " Q/F  Quick/Slow format"
         PRINTLN " L  Validate disk (destructive)"
         PRINTLN " C  Send DOS command"
-.ifndef ROM16
         jsr vid_nl
         PRINTLN " G  Scan 1571 two-sided disk"
         PRINTLN " 7  1571 mode and side"
         PRINTLN " 6  1570/1571 CIA timers"
-.endif
         rts
 menu:
         jsr draw_menu
@@ -218,13 +212,11 @@ menu_wait:
         jsr easy_load_overlay
         jsr disk_scan
         jmp menu
-.ifndef ROM16
 :       cmp #'G'
         bne :+
         jsr easy_load_overlay
         jsr disk_scan_1571
         jmp menu
-.endif
 :       cmp #'T'
         bne :+
         jsr disk_performance
@@ -271,7 +263,6 @@ menu_wait:
         jsr easy_load_overlay
         jsr slow_format
         jmp menu
-.ifndef ROM16
 :       cmp #'7'
         bne :+
         jsr easy_load_overlay
@@ -281,7 +272,6 @@ menu_wait:
         bne :+
         jsr cia_diagnostic
         jmp menu
-.endif
 :       cmp #'P'
         bne :+
         lda #12
@@ -315,7 +305,6 @@ select_drive_key:
 nmi:    rti
 
 .segment "OVERLAY"
-.ifndef ROM16
 ; Explicit operator choice: do not infer a 1571 from an unknown ROM.
 mode1571:
         PAGE "1571 Mode and Head Side"
@@ -376,10 +365,8 @@ mode_1571: .byte "U0>M1"
 mode_1541: .byte "U0>M0"
 mode_side0: .byte "U0>H0"
 mode_side1: .byte "U0>H1"
-.endif
 .segment "CODE"
 
-.ifndef ROM16
 ; Verify both ROM halves before reading CIA registers, since the 1571CR
 ; has a different, reduced interface in place of a full 6526.
 cia_diagnostic:
@@ -599,7 +586,6 @@ cia_title:
         PAGE "1570/1571 CIA Timer Observation"
         rts
 
-.endif
 ; Commands are deliberately not interpreted: the confirmation is required for
 ; every command because even innocuous-looking DOS commands can alter media.
 command_console:
@@ -2138,11 +2124,9 @@ pl_viatest_end:
 pl_led:
         .incbin "../build/led.bin"
 pl_led_end:
-.ifndef ROM16
 pl_ciamon:
         .incbin "../build/ciamon.bin"
 pl_ciamon_end:
-.endif
 pl_mech:
         .incbin "../build/mech.bin"
 pl_mech_end:

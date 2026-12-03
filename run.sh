@@ -2,7 +2,7 @@
 # Run the diagnostic cartridge in VICE (opens the normal VICE window).
 #   ./run.sh [drive] [vice options...]
 #   drive: 1541 (default) | 1542 (1541-II) | 1570 | 1571
-# Builds diag.crt first if needed. Uses true-drive emulation with the real ROM
+# Builds 1541-diagnostic.crt first if needed. Uses true-drive emulation with the real ROM
 # images in DRIVES/. A persistent writable D64 is attached to unit 8 unless
 # another image is supplied with -8.
 cd "$(dirname "$0")" || exit 1
@@ -14,7 +14,7 @@ case $TYPE in
   1571) ROMOPT=(-dos1571 DRIVES/dos1571-310654-05.bin);;
   *) echo "usage: $0 [1541|1542|1570|1571] [x64sc options]"; exit 2;;
 esac
-make -s diag.crt || exit 1
+make -s 1541-diagnostic.crt || exit 1
 
 custom_disk=0
 for option in "$@"; do
@@ -50,4 +50,4 @@ if [ "$custom_disk" -eq 0 ]; then
 fi
 
 exec x64sc -drive8type "$TYPE" -drive8truedrive "${ROMOPT[@]}" \
-  -cartcrt diag.crt -attach8rw "${disk_options[@]}" "$@"
+  -cartcrt 1541-diagnostic.crt -attach8rw "${disk_options[@]}" "$@"

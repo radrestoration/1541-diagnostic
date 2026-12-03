@@ -30,9 +30,7 @@
 .export sector_viewer, sector_loop, sector_data, disk_scan, scan_sector, scan_wait
 .export disk_directory, directory_loop, dir_wait
 .exportzp dir_bad, dir_opened, dir_eof, dir_count, badlo, badhi
-.ifndef ROM16
 .export disk_scan_1571
-.endif
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
 .export disk_performance, performance_wait
@@ -45,9 +43,7 @@
 .export alignment_table_next
 .export align_read_track, align_center
 .exportzp align_done
-.ifndef ROM16
 .export pl_ciatest, pl_ciatest_end
-.endif
 
 
 ; Content rows 1-21 hold entries; row 22 holds the page prompt.
@@ -1377,11 +1373,9 @@ alignment_table_percent:
 align_payload:
         .incbin "../build/align.bin"
 align_payload_end:
-.ifndef ROM16
 pl_ciatest:
         .incbin "../build/ciatest.bin"
 pl_ciatest_end:
-.endif
 .segment "CODE"
 
 ; Unsigned 16-bit decimal, without leading zeroes.
@@ -1441,9 +1435,7 @@ slow_format:
         PRINTLNC C_GREY, " DOS formats it, then every sector is"
         PRINTLN2 " read back, track by track."
         PRINTLNC C_RED, " Y to start, 35 tracks"
-.ifndef ROM16
         PRINTLNC C_RED, " B to start, 70 tracks (1571)"
-.endif
         jsr print_quit_prompt
 format_confirm:
         jsr key_wait
@@ -1452,11 +1444,9 @@ format_confirm:
         ldx #35
         cmp #'Y'
         beq format_begin
-.ifndef ROM16
         ldx #70
         cmp #'B'
         beq format_begin
-.endif
         cmp #'Q'
         bne format_confirm
         rts
@@ -1701,11 +1691,9 @@ disk_scan:
         lda #35
         sta track_limit
         jmp scan_setup
-.ifndef ROM16
 disk_scan_1571:
         lda #70
         sta track_limit
-.endif
 scan_setup:
         jsr scan_title
         jsr sel_present

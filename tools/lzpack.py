@@ -6,7 +6,8 @@ from the stream when its first bit is needed). It starts with a literal run:
 
   literal run   length, then that many bytes
   after it      bit 0: match at the previous offset (length);  bit 1: new match
-  new match     hi, lo, length-1      offset-1 = (hi-1)*256 + lo;  hi = 128 ends
+  new match     hi, byte, length-1    offset-1 = (hi-1)*128 + byte/2;  hi = 128 ends.
+                                      Bit 0 of the byte is the first bit of length-1
   after a match bit 0: literal run;  bit 1: new match
 
 Numbers (all >= 1) are interleaved Elias gamma: starting from 1, "1 b" shifts in b,
@@ -71,7 +72,9 @@ def parse(data):
             key, (bits, _, _, _) = states[0]
             shortest = 2
             for off, longest in found[i]:
-                head = bits + 1 + cost(((off - 1) >> 8) + 1) + 8
+                if off > (END - 1) * 128:
+                    continue
+                head = bits + 1 + cost(((off - 1) >> 7) + 1) + 8 - 1
                 lengths = range(shortest, longest + 1)
                 if len(lengths) > 40:
                     lengths = list(lengths[:32]) + list(lengths[-8:])
@@ -105,11 +108,13 @@ class Writer:
         self.free -= 1
         self.out[self.at] |= b << self.free
 
-    def number(self, n):
+    def number(self, n, skip_first=False):
         for i in range(n.bit_length() - 2, -1, -1):
-            self.bit(1)
+            if not (skip_first and i == n.bit_length() - 2):
+                self.bit(1)
             self.bit((n >> i) & 1)
-        self.bit(0)
+        if not (skip_first and n == 1):
+            self.bit(0)
 
 
 def pack(data):
@@ -126,9 +131,9 @@ def pack(data):
             w.number(n)
         else:
             w.bit(1)
-            w.number(((a - 1) >> 8) + 1)
-            w.out.append((a - 1) & 255)
-            w.number(n - 1)
+            w.number(((a - 1) >> 7) + 1)
+            w.out.append(((a - 1) & 127) << 1 | (n > 2))
+            w.number(n - 1, skip_first=True)
     w.bit(1)
     w.number(END)
     packed = bytes(w.out)
@@ -153,10 +158,13 @@ def unpack(packed):
         free -= 1
         return (bits >> free) & 1
 
-    def number():
+    def number(more=None):
         n = 1
-        while bit():
+        if more is None:
+            more = bit()
+        while more:
             n = n * 2 + bit()
+            more = bit()
         return n
 
     def copy(n):
@@ -177,8 +185,9 @@ def unpack(packed):
             hi = number()
             if hi == END:
                 return bytes(out)
-            offset = (hi - 1) * 256 + byte() + 1
-            copy(number() + 1)
+            low = byte()
+            offset = (hi - 1) * 128 + low // 2 + 1
+            copy(number(low & 1) + 1)
             state = 'M'
         else:
             state = 'N' if bit() else 'L'

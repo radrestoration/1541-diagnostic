@@ -6,7 +6,7 @@
 
 ## Unreleased
 
-- `make rom16`: 16 KB BASIC + KERNAL replacement build without the 1571 features.
+- `make rom16`: 16 KB BASIC + KERNAL replacement build, same features as the cartridge.
 - Confirmation pages use one form ("Y to start") and a red warning line.
 - Tests and actions end with one line: Passed, Done (green), Failed (red, under the
   reason) or Stopped (yellow). DOS status errors show in red. Alignment and error-scan
@@ -37,7 +37,7 @@
 
 ## v0.1.0 - 2026-11-29
 
-First alpha. `1541-diagnostic-v0.1.0.zip` holds `diag.crt` (an EasyFlash cartridge
+First alpha. `1541-diagnostic-v0.1.0.zip` holds `1541-diagnostic.crt` (an EasyFlash cartridge
 image, e.g. for a Kung Fu Flash or in VICE), the README and the licence. It is tested
 on a 6502 simulator and in VICE with the real 1541 ROM; real-drive testing has only
 just begun, so treat results as observations rather than verdicts.

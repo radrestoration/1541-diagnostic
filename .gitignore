@@ -1,10 +1,9 @@
 build/
-diag.crt
+1541-diagnostic.crt
 __pycache__/
 diagnostic-test.d64
 .diagnostic-disk.*
 
 # Third-party material kept locally for reference only; not part of this project.
 DRIVES/
-orig/
 *.zip

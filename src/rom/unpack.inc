@@ -22,11 +22,14 @@ unpack: ldy #0
 @new:   jsr number
         ldx up_len
         bmi @done               ; 128 ends the stream
-        dex
-        stx up_off+1
+        dex                     ; offset-1 = (hi-1)*128 + byte/2
+        txa
+        lsr
+        sta up_off+1
         jsr getbyte
+        ror                     ; C = the length's first bit
         sta up_off
-        jsr number
+        jsr numberc
         inc up_len              ; sent as length-1
         bne @copy
         inc up_len+1
@@ -62,16 +65,19 @@ put:    sta (up_dst),y
 :       rts
 
 ; up_len = next number (Elias gamma, interleaved). Returns with Z clear.
-number: ldx #1
+; numberc: the first "more" bit is already in C.
+number: jsr getbit
+numberc:
+        ldx #1
         stx up_len
         dex
         stx up_len+1
-:       jsr getbit
-        bcc :+
+:       bcc :+
         jsr getbit
         rol up_len
         rol up_len+1
-        bcc :-                  ; (always)
+        jsr getbit
+        jmp :-
 :       ldx #1
         rts
 

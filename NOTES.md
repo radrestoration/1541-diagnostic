@@ -65,13 +65,15 @@ of date (menu footer, speed, scan).
 
 **Open items and decisions waiting.**
 - 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
-  `make rom16` / `make rom16-test`. `-D ROM16` drops 1571 mode, CIA tests, 1571 scan and
-  70-track slow format. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000
+  `make rom16` / `make rom16-test`. All features (1571 included); `-D ROM16` only changes
+  the loader and start-up. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000
   with $01=$36 (so it must be in the $E000 window); overlays are unpacked on demand with
   $01=$37 by a loader that sits below $A000; the program runs with $01=$35.
   `tools/mkrom16.py` places the chunks. Own packer `tools/lzpack.py` + unpacker
   `src/rom/unpack.inc` (replaced LZSA2: better ratio, smaller code, runs from ROM).
-  About 1.5 KB free (522 at $A000, 968 at $E000): new features may break this build. Untested on hardware / One ROM.
+  About 380 bytes free with all features (189 at $A000, 195 at $E000). Tried and rejected:
+  sharing repeated code (talk/untalk, seek-failed message, CIA ROM check) cost 18 packed
+  bytes, as the packer already handles repeats: new features may break this build. Untested on hardware / One ROM.
 - ROM size, measured 2026-12-03 with LZSA2 (~/retro/tools/lzsa, `-f2 -r`): 25.0 KB of
   program, 16.5 KB compressed; without the 1571 mode page and CIA tests 22.8 KB / 15.4 KB
   (resident alone 7.4 KB, speed 2.6, main overlay 2.9, file 2.0). An 8 KB KERNAL ROM does
@@ -115,8 +117,8 @@ of date (menu footer, speed, scan).
 
 **Gotchas for the next session.**
 - After editing, `make test` can fail in `test_easyflash.py` with a stale CRT because
-  `build/easyflash.bin` and `diag.crt` get the same timestamp; `touch build/easyflash.bin`
-  then `make diag.crt` fixes it.
+  `build/easyflash.bin` and `1541-diagnostic.crt` get the same timestamp; `touch build/easyflash.bin`
+  then `make 1541-diagnostic.crt` fixes it.
 - `src/refs.inc` is committed and only regenerated when `DRIVES/dos*.bin` changes, so a
   clean clone builds without the ROM images.
 - Resident code must not call overlay routines (an overlay is only loaded by the menu

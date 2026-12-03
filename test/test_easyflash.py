@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sim6502 import Machine
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-crt = open(os.path.join(root, 'diag.crt'), 'rb').read()
+crt = open(os.path.join(root, '1541-diagnostic.crt'), 'rb').read()
 app = open(os.path.join(root, 'build/diag.bin'), 'rb').read()
 payloads = [open(os.path.join(root, 'build', name), 'rb').read()
             for name in ('ramtest_a.bin', 'ramtest_b.bin')]

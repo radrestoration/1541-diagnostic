@@ -7,7 +7,7 @@ Each page is reached the way test/vice_1541.py does it: a headless run with moni
 breakpoints and the `testkey` hook. At the page's final breakpoint the monitor saves
 screen RAM, colour RAM and the border/background colours, and this script renders them
 with VICE's character ROM (lower-case set) and the Colodore palette to a 384x272 PNG,
-like a VICE screenshot. Needs the built diag.crt, DRIVES/, VICE (x64sc, c1541) and
+like a VICE screenshot. Needs the built 1541-diagnostic.crt, DRIVES/, VICE (x64sc, c1541) and
 Pillow. Uses a temporary disk image only.
 """
 import subprocess
@@ -60,7 +60,7 @@ def capture(tmp, image, name, steps):
     commands.write_text("\n".join(lines) + "\n")
     args = ["x64sc", "-console", "+sound", "-sounddev", "dummy", "-warp",
             "-drive8type", "1541", "-drive8truedrive", "-dos1541", str(ROM),
-            "-cartcrt", str(ROOT / "diag.crt"), "-moncommands", str(commands),
+            "-cartcrt", str(ROOT / "1541-diagnostic.crt"), "-moncommands", str(commands),
             "-8", str(image), "-logfile", str(tmp / (name + ".log"))]
     for attempt in range(12):  # VICE's console mode sometimes crashes at start-up
         for part in ("screen", "color", "border"):

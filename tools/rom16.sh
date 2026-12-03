@@ -24,4 +24,4 @@ $CA65 -I src/rom -o $R/boot16.o src/rom/boot16.s
 $LD65 -C rom16-boot.cfg -o $R/boot16.bin $R/boot16.o
 cat build/ramtest_a.bin build/ramtest_b.bin > $R/ramtests.bin
 python3 tools/mkrom16.py $R/boot16.bin $R/diag.bin $R/diag.map $R/overlay.bin \
-    $R/fileoverlay.bin $R/speedoverlay.bin $R/ramtests.bin build/diag16.bin
+    $R/fileoverlay.bin $R/speedoverlay.bin $R/ramtests.bin build/1541-diagnostic.bin
