@@ -10,14 +10,14 @@ screen, keyboard and bit-banged IEC code, so a damaged KERNAL cannot hide a driv
 fault. Small 6502 programs ("payloads") are sent into the drive's RAM, run there,
 and their results read back.
 
-> **Status: alpha (v0.1).** The code is covered by
+> **Status: test version (v0.2).** The code is covered by
 > a host 6502 simulator and, for the 1541, by headless VICE with the real drive ROM.
 > Real-drive testing has only just begun. See [Verification status](#verification-status).
 > Several functions write to disks or stress the mechanism; see [Safety](#safety).
 >
-> This is an early version - there is a lot of inconsistency in the User Interface, 
-> and only some of the functions are tested on real hardware. I don't recommend trusting
-> its present results or using on floppies where you care about the contents. 
+> This is a test version - there is a lot of checking to do still with functions, 
+> user interface consistency and so forth. This code "works" as it stands but double
+> check any finding with other tools. 
 
 The project is clean-room. Although heavily inspired by, no code is copied from 
 World of Jani's 1541 Diagnostic Cartridge, Zibri's speed test, Commodore code or 
@@ -53,7 +53,7 @@ make test        # host tests on the 6502 simulator; no emulator needed
 make vice-test   # headless VICE 1541 integration run on temporary disk images
 make clean
 make release     # versioned zip + SHA256SUMS in build/release/ (committed tree only)
-make publish TAG=v0.1.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
+make publish TAG=v0.2.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
 ```
 
 `DRIVES/` (reference drive ROM images) is local, git-ignored material. It is needed to
@@ -73,7 +73,7 @@ needs a D71 for two-sided tests).
 ## Using it
 
 ```
-Rad Restoration 1541 Diagnostic v0.1
+Rad Restoration 1541 Diagnostic v0.2
                                          <- main menu: one line per tool
  B  Baseline (no disk needed)
  ...
@@ -306,7 +306,7 @@ instead of from a cartridge. It has the same features as the EasyFlash cartridge
 | `build/1541-diagnostic-a000.bin` (8 KB) | the BASIC ROM |
 | `build/1541-diagnostic-e000.bin` (8 KB) | the KERNAL ROM |
 
-Both halves are needed. The C64 starts straight into the diagnostic; BASIC and the KERNAL
+The release zip includes all three. Both halves are needed. The C64 starts straight into the diagnostic; BASIC and the KERNAL
 are not available while it is installed. Tested in VICE only (`make rom16-test`), not on
 hardware. The program is packed with our own format (`tools/lzpack.py`, unpacked by
 `src/rom/unpack.inc`); no extra tools are needed.

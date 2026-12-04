@@ -163,7 +163,7 @@ start:
         jmp menu_wait
 draw_menu:
         jsr draw_screen
-        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.1"
+        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.2"
         PRINTLNC C_WHITE, " B  Baseline (no disk needed)"
         PRINTLN " R  Baseline (disk required)"
         PRINTLN " H  Head exerciser"

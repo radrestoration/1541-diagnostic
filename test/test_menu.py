@@ -75,7 +75,7 @@ s.run_until(lbl['menu_wait'])
 assert not any('No drive answered' in r for r in s.screen()), s.screen()
 assert not any('CRSR LEFT/RIGHT' in r for r in s.screen()), s.screen()
 assert not any('select drive 8 9 10 11' in r for r in s.screen())
-assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.1'
+assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.2'
 assert s.screen()[23] == 'Drive  08   09   10   11   Probe'
 assert not any('P  Probe' in row for row in s.screen())
 assert any('B  Baseline (no disk needed)' in row for row in s.screen())

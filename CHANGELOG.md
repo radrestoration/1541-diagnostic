@@ -2,46 +2,53 @@
 
 1541 Diagnostic, newest first. `make publish TAG=vX.Y.Z[-rcN]` uses the
 `## vX.Y.Z[-rcN]` section below as the GitHub release notes, so add the section
-(heading plus text) before publishing. Keep unreleased work under `## Unreleased`.
+(heading plus text) before publishing. Keep unreleased work under `## Unreleased
 
-## Unreleased
+## v0.2.0 - 2026-12-03
 
-- Baseline with disk: a readable track 18 without a 1541 directory is a warning (with the
-  byte found), no longer a failure.
-- Quick format shows the drive's status before falling back to a full format.
+Second release: a consistency pass over every screen, and a new stress test. The zip holds
+`1541-diagnostic.crt` (EasyFlash), the three 16 KB ROM images, the README and the licence. As before it is tested on a
+6502 simulator and in VICE; treat real-drive results as observations rather than verdicts.
+
+### New
+
+- Stress test (W, then F; erases the disk): full format, 32 KB file, and three
+  write/verify passes on tracks 35, 18 and 1; stops at the first failure.
+- 16 KB BASIC + KERNAL replacement ROM with the same features: `1541-diagnostic.bin`, or
+  `-a000.bin` and `-e000.bin` as two 8 KB halves (tested in VICE only).
+
+### Changed
+
+- One way out of every page: "Q to exit, Space to repeat"; pages with their own keys
+  show "Q to exit".
+- Tests and actions end with Passed, Done, Failed or Stopped.
+- Confirmation pages: red warning, white "Y to start"; no text entry for formats.
 - Progress dots are erased when the result prints.
-- Baseline ends with "Passed" or "Failed" like everything else; a stopped error scan no
-  longer says "No bad sectors".
-- Confirmation pages: red warning, grey explanation, white "Y to start". Trailing full stops
-  removed; menu entries "Disk error scan" and "Disk BAM" match their pages.
-- `make rom16`: 16 KB BASIC + KERNAL replacement build, same features as the cartridge.
-- Confirmation pages use one form ("Y to start") and a red warning line.
-- Tests and actions end with one line: Passed, Done (green), Failed (red, under the
-  reason) or Stopped (yellow). DOS status errors show in red. Alignment and error-scan
-  failures are shown on a clean page.
-- New stress test (W, then F): full format, 32 KB file, and three write/verify passes on
-  tracks 35, 18 and 1; stops at the first failure. Replaces "format, then file test".
-- One way out of every page, on the third line from the bottom: "Q to exit, Space to
-  repeat" (drive keys change the drive there). Pages with their own keys show "Q to exit"
-  and no longer leave on any other key.
-- Alignment check: the reference disk read check (S) is gone.
-- Speed test: the bar graphic is gone.
-- Head exerciser: the separate manual half-track page is gone; F6/F7 now half-step in/out
-  and leave the head there, showing the position. Other keys have DOS recalibrate first.
-- Alignment check: the H detail page (centre/out/in on tracks 2, 18, 34) is gone.
-- File performance test: one line per step (format, write, read and verify, delete, read
-  track 1 and 35) with the time or OK/Fail in a right-hand column.
-- Speed test: the page is drawn once and only the numbers are rewritten in place (no flicker,
-  fixed width so a shorter value blanks the old one); no intro text or progress dots. Layout:
-  Now, "Last 10 Readings" (min, max, average), Turns, then the verdict.
-- Quick format falls back to a full DOS format when the disk is not CBM-formatted.
-- Formats: shorter pages. Quick and DOS format use the fixed name DIAGNOSTIC (ID DI): Y
-  confirms; no text entry. Slow format: Y = 35 tracks, B = 70; after
-  the DOS format it reads every sector (no write-back), progress on the track grid.
-- Reverse knock prints "moving head" with progress dots on the same line, then "Finished.".
-- Read failures now add the "Check for a readable disk" hint on every page; "buffers in
-  use" and "Recalibration failed" are always red.
-- Code clean-up: about 2 KB smaller.
+- Quick format falls back to a full DOS format when it fails, showing the drive's status.
+  Quick and DOS format use the name DIAGNOSTIC (ID DI).
+- Slow format: DOS format, then every sector read back, shown track by track.
+- Baseline with disk: a readable track 18 without a 1541 directory is a warning (with
+  the byte found), no longer a failure.
+- Speed test: only the numbers are redrawn; no bar graphic.
+- File performance test: one line per step with its time.
+- Head exerciser: F6/F7 half-step and stay, replacing the manual half-track page.
+- Read failures add a "Check for a readable disk" hint on every page.
+- Menu: "Disk error scan" and "Disk BAM". About 2 KB smaller code.
+
+### Removed
+
+- Alignment check: the reference disk read check and the H detail page.
+
+### Known issues
+
+- DOS format (K) works but is not listed on the menu.
+- Finished pages still show "Y to start" above the result.
+- "Drive buffers in use" was seen once from Validate on a real drive (not reproduced).
+- A drive with a faulty write-protect circuit is likely to look like a protected disk.
+- A "Drive DOS" baseline check reported FAIL on a good real drive (cause unknown).
+- Startup probe hang reported on a C128 (not reproduced in x128).
+- Persistent motor-on in the head exerciser is not reliable.
+- The 1570/1571 pages are tested on the simulator only.
 
 ## v0.1.0 - 2026-11-29
 

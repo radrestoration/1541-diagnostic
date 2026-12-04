@@ -4,20 +4,17 @@ How the cartridge works, the facts that cost time to learn, and how it is tested
 User-facing description, safety notes, verification status and the to-do list are in
 [README.md](README.md).
 
-## Handover (2026-11-30)
+## Handover (2026-12-03)
 
-**State.** Version 0.1 (alpha), menu title `v0.1`, first release tag intended `v0.1.0`.
-Release rules (`make release`, `make publish TAG=v0.1.0`, `DRY=1` to preview) and
-`CHANGELOG.md` are in place and were dry-run; nothing has been tagged or pushed. HEAD is
-`Add screenshots`; about 28 files of later work are **uncommitted** (menu/key
-consistency, probe/footer, scan table, alignment speed-up, speed-test rewrite, print
-macros). `make test` and the full VICE suite (`make vice-test`) passed 2026-12-03.
+**State.** Version 0.2, menu title `v0.2`, release tag `v0.2.0` (v0.1.0 is the
+previous release). `make release` / `make publish TAG=v0.2.0` (`DRY=1` to preview) need a
+committed tree and the `## v0.2.0` section of `CHANGELOG.md`. The release zip holds the
+CRT, the three 16 KB ROM images, README and licence.
 
 **User preferences.** Do not stage or commit anything unless asked. Keep replies short.
-The user does the final README check and the full test runs; light testing is enough.
-Screenshots (`tools/screenshots.py`, rendered from VICE memory, `screenshots/`) are
-paused until the UI settles; the README still points at six pictures that are now out
-of date (menu footer, speed, scan).
+The user does the final README check and real-hardware tests; light testing is enough.
+`screenshots/GALLERY.md` shows every screen (`tools/screenshots.py`, rendered from VICE
+memory); re-render after UI changes.
 
 **UI conventions now in force** (keep new pages consistent):
 - Leaving a page: one prompt on screen row 22. `select_return_wait` ("Q to exit, Space
@@ -26,7 +23,7 @@ of date (menu footer, speed, scan).
   keys. `log_room` keeps scrolling output (head, 1571 mode) above it. Destructive tools
   need `Y`. The DOS command console entry keeps STOP as the exit.
 - Last line of a test or action: `end_passed` / `end_done` / `end_failed` / `end_stopped`
-  (speed verdicts and baseline counts are their own last line; viewers have none). No full
+  (speed verdicts are their own last line; viewers have none). No full
   stop on result or error messages. `dos_result` colours the status and ends the action.
 - No "..." in messages, no trailing full stop on key hints, no "No drive at selected
   unit" in page bodies (row 24 shows it). Errors that come from `sector_init` or
@@ -52,8 +49,9 @@ of date (menu footer, speed, scan).
   (149 s emulated); M-R sent afterwards was answered at once and already showed the
   finished state. The drive holds the bus while N: runs, so the format phase can only show
   dots; slow format's own verify pass shows tracks on the grid.
-- Progress dots (`ui_tick` in the drive waits) go on the current line: print the step's
-  label first, then the wait, then the result (`res_pos` column or `vid_bol`).
+- Progress dots (`ui_tick` = `vid_dot`) are temporary: the next character or newline erases
+  them (`undot` in video.s). Anything that saves and restores the cursor during a wait must
+  call `vid_undot` first, as `draw_footer` does, or later text is left indented.
 - Speed test: no spindle stop and no spin-up page; 0.5 s bursts, display refreshes about
   once a second; figures are over the last 10 readings; keeps trying until a key is
   pressed and shows header/no-sync/bad counts and DOS's own status while it has nothing.
@@ -67,7 +65,7 @@ of date (menu footer, speed, scan).
 - To do (2026-12-03, user is first checking everything): DOS format (`K`) is not on the
   main menu: list it (`Q/K/F  Quick/DOS/Slow format`) or drop it (quick format already
   falls back to a full format). Finished pages still show `Y to start` above the result.
-  `make vice-test` not rerun since the text, ending and progress-dot changes.
+  `make vice-test` and `make rom16-test` passed 2026-12-03 before the v0.2 release.
 - 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
   `make rom16` / `make rom16-test`. All features (1571 included); `-D ROM16` only changes
   the loader and start-up. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000

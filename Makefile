@@ -147,14 +147,14 @@ NAME    := 1541-diagnostic
 # refuses a tag with no section. CHANGELOG.md is kept by hand, newest version first.
 NOTES = awk -v t='$(TAG)' '$$0 ~ "^\#\# \\[?" t "\\]?( |$$)" {p=1; next} /^\#\# /{p=0} p' CHANGELOG.md
 
-release: ## versioned zip + SHA256SUMS -> build/release/ (refuses uncommitted changes)
+release: ## versioned zip (CRT and 16 KB ROM images) + SHA256SUMS -> build/release/ (refuses uncommitted changes)
 	@git diff --quiet HEAD -- || { echo "release: uncommitted changes - commit first"; exit 1; }
 	@test -z "$$(git ls-files --others --exclude-standard)" || { echo "release: untracked files - commit or remove them"; exit 1; }
 	$(MAKE) clean
-	$(MAKE) 1541-diagnostic.crt
+	$(MAKE) rom16
 	@rm -rf build/release && mkdir -p build/release
 	@printf '%s\n' "$(NAME) $(VERSION)" "commit $$(git rev-parse HEAD)" "built $$(date -u +%Y-%m-%dT%H:%MZ)" > build/release/VERSION.txt
-	$(ZIP) -j -X -q build/release/$(NAME)-$(VERSION).zip 1541-diagnostic.crt README.md LICENSE build/release/VERSION.txt
+	$(ZIP) -j -X -q build/release/$(NAME)-$(VERSION).zip 1541-diagnostic.crt build/1541-diagnostic.bin build/1541-diagnostic-a000.bin build/1541-diagnostic-e000.bin README.md LICENSE build/release/VERSION.txt
 	cd build/release && sha256sum *.zip > SHA256SUMS
 	@ls -l build/release
 
