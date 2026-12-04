@@ -38,7 +38,8 @@ Released under the [MIT License](LICENSE).
 </p>
 
 The pictures in `screenshots/` come from real runs in VICE with the real 1541 ROM
-(`python3 tools/screenshots.py`).
+(`python3 tools/screenshots.py`). Every screen is shown in
+[screenshots/GALLERY.md](screenshots/GALLERY.md).
 
 ## Requirements and build
 
@@ -92,6 +93,8 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
   key stops it. The DOS command console's entry line keeps STOP as its exit.
 - **Function keys:** the C64's F2/F4/F6/F8 are Shift+F1/F3/F5/F7; the head exerciser
   lists them by their F-number.
+- Progress dots show while the drive is busy and are erased when the result prints.
+- Confirmation pages have a red warning and a white *Y to start* (or *Y to send*) line.
 - A test or action ends with one line: **Passed**, **Done**, **Failed** or **Stopped**.
 - Step results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
   was sent but only an observer can tell whether the drive did it (LED, head, motor).
@@ -108,13 +111,13 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 | H | Head exerciser | partly | no |
 | S | Speed test | helps | no |
 | V | Sector viewer | yes | no |
-| E | Scan disk for errors (1541) | yes | no |
+| E | Disk error scan (1541) | yes | no |
 | G | Scan 1571 two-sided disk | yes | no |
 | T | Timed disk read | yes | no |
 | D | Directory | yes | no |
 | A | Alignment check | yes (reference disk) | no |
 | W | File performance test | yes | **yes** |
-| M | Show disk BAM | yes | no |
+| M | Disk BAM | yes | no |
 | Q | Quick format (no ID; disk must already be formatted) | yes | **erases** |
 | L | Validate disk | yes | **changes** |
 | C | Send DOS command | yes | **possibly** |
@@ -130,7 +133,7 @@ shift register, stuck data bus); a head bump; a 2 s on / 2 s off LED pulse (you
 observe it); the raw write-protect and sync sensor bits.
 
 **Baseline with disk (R).** DOS initialize, a read of track 18 sector 0 (checks the
-1541 format byte), seeks to tracks 18, 35 and 1, half-steps in both directions, and
+1541 format byte: if it is wrong, a yellow *No 1541 directory* warning, not a failure), seeks to tracks 18, 35 and 1, half-steps in both directions, and
 the sensors. Every failure counts, since a readable disk is expected.
 
 **Head exerciser (H).** F1 bump, F2 motor pulse, F3/F4 seek track 18/35, F5 LED
@@ -262,6 +265,9 @@ Not yet implemented:
 Decided but waiting:
 
 7. **UI pass** after real-hardware use: wording, key layout and workflow ordering.
+8. **DOS format (K)** is not on the main menu: either list it (`Q/K/F  Quick/DOS/Slow
+   format`) or drop it, since quick format already falls back to a full format.
+9. **Finished pages** still show *Y to start* above the result.
 
 To validate on hardware (everything marked "no" above), in this order: baseline B and R
 on a good drive with a disk, speed test, alignment, then the same on the problem drive;
@@ -279,9 +285,9 @@ src/        C64 side (ca65): main, sector, fileperf, headmanual, reverse, speed,
 drive/      payloads that run inside the drive, and shared capture/decoder includes
 inc/        shared constants (hw.inc for the C64, drive.inc for drive RAM)
 tools/      mkeasy.py (CRT packaging), mkrefs.py (ROM checksum table),
-            screenshots.py (README pictures from VICE)
+            screenshots.py (README and gallery pictures from VICE)
 test/       sim6502.py (host 6502 simulator), test_*.py, vice_1541.py (VICE harness)
-screenshots/ README pictures (generated)
+screenshots/ README and gallery pictures (generated)
 cart.cfg    link map for the cartridge
 run.sh      launch in VICE
 NOTES.md    developer notes: architecture, protocol facts, internals, testing

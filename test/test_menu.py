@@ -338,8 +338,9 @@ assert calls == ['init', ('fetch', 18, 0), ('seek', 18), ('seek', 35), ('seek', 
 assert t.m.m[lbl['nfail']] == 0 and any(' Passed' in r for r in t.screen())
 assert any('Baseline (Disk Required)' in r for r in t.screen())
 t, calls = disk_baseline(fmt=0x00)
-assert t.m.m[lbl['nfail']] == 1 and calls[-1] == 'sensors', calls
-assert any('Not a 1541 format disk' in r for r in t.screen())
+assert t.m.m[lbl['nfail']] == 0 and calls[-1] == 'sensors', calls
+assert any('No 1541 directory ($00): reformat' in r for r in t.screen())
+assert any(' Passed' in r for r in t.screen())
 t, calls = disk_baseline(init=4)
 assert calls == ['init'] and t.m.m[lbl['nfail']] == 1
 assert any('Disk initialization failed' in r for r in t.screen())
@@ -1571,6 +1572,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert [c for c in calls if c[0] == 'command'] == [
         ('command', 8, b'N:DIAGNOSTIC'), ('command', 8, b'N:DIAGNOSTIC,DI')], calls
     assert any('Quick format failed; full format' in row for row in s.screen()), s.screen()
+    assert any('DOS status: 74,' in row for row in s.screen()), s.screen()
     fast_key(ord('Q'), 'menu_wait')
 
     calls = fast_go(ord('K'), answer=ord('Q'))

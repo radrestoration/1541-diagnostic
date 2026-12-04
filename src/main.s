@@ -96,6 +96,8 @@ mech_result: .res 1             ; 0 complete, 1 IEC, 2 unreadable, 3 busy, 4 job
 baseline_skipped: .res 1
 baseline_dos: .res 2
 baseline_dos_failed: .res 1
+baseline_nodir: .res 1          ; nonzero: track 18 read, but no 1541 directory
+baseline_fmt: .res 1            ; the format byte it had instead
 easy_ram_ok: .res 1
 
 .segment "CODE"
@@ -1043,6 +1045,7 @@ run_baseline:
         sta baseline_skipped
         sta baseline_dos
         sta baseline_dos_failed
+        sta baseline_nodir
         jsr tod_reset
         jsr sel_present
         bne @go
@@ -1156,6 +1159,12 @@ bl_summary:
         jsr vid_putc
 @dos_reported:
         jsr vid_nl
+:       lda baseline_nodir
+        beq :+
+        PRINTC C_YELL, " No 1541 directory ($"
+        lda baseline_fmt
+        jsr vid_hex
+        PRINTLN "): reformat"
 :
         PRINTC C_GREY, " Took "
         jsr print_tod
@@ -1192,6 +1201,7 @@ run_baseline_disk:
         sta nfail
         sta baseline_skipped
         sta baseline_dos_failed
+        sta baseline_nodir
         jsr tod_reset
         jsr sel_present
         jeq bl_wait
@@ -1210,13 +1220,10 @@ run_baseline_disk:
         jsr sector_error
         jmp bl_summary
 :       lda sector_data+2       ; DOS format byte
-        cmp #$41
-        beq :+
-        jsr res_fail
-        PRINTLNC C_RED, " Not a 1541 format disk"
-        jmp @seeks
-:       jsr res_ok
-@seeks:
+        sta baseline_fmt        ; the read worked; the directory is reported
+        eor #$41                ; at the end, as a warning about the disk
+        sta baseline_nodir
+        jsr res_ok
         COLOR C_GREY
         lda #18
         jsr head_seek

@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- Baseline with disk: a readable track 18 without a 1541 directory is a warning (with the
+  byte found), no longer a failure.
+- Quick format shows the drive's status before falling back to a full format.
 - Progress dots are erased when the result prints.
 - Baseline ends with "Passed" or "Failed" like everything else; a stopped error scan no
   longer says "No bad sectors".

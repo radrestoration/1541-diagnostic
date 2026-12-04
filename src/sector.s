@@ -955,6 +955,8 @@ fast_send:
         lda #0
         sta fast_quick
         jsr vid_bol
+        PRINTC C_YELL, " DOS status: "
+        jsr print_stat
         PRINTLNC C_YELL, " Quick format failed; full format"
         jmp fast_send
 @show:  jsr res_fail_text
