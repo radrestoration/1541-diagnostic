@@ -106,6 +106,8 @@ scan_row: .res 1
 bam_counts: .res 35
 align_params: .res 4
 align_loaded: .res 1
+align_at: .res 1               ; track the head is on
+align_move: .res 1             ; half-steps to the next one, bit 7 = outward
 
 .segment "DATA"
 sector_data: .res 256
@@ -114,6 +116,8 @@ align_center: .res 35
 align_center_attempts: .res 35
 align_between: .res 35
 align_between_attempts: .res 35
+align_why: .res 35              ; capture timeout at the centre: 1 sync, 2 bytes
+align_bad: .res 1               ; tracks DOS failed on or that showed another number
 
 .segment "CODE"
 sector_title:
@@ -161,7 +165,7 @@ sector_draw:
         jsr vid_dec8
         PRINTLN "/4"
         PRINTLNC C_GREY, " T/U track  S/A sector  R read"
-        PRINTLN " N/P page  M layout"
+        PRINTLN " N/- page  M layout"
         jsr print_quit_prompt
         lda state
         cmp #1
@@ -266,7 +270,7 @@ sector_loop:
         and #3
         sta page
         jmp sector_draw
-:       cmp #'P'
+:       cmp #'-'
         bne @mode
         dec page
         lda page
@@ -838,7 +842,7 @@ bam_draw:
         beq @footer
         jmp @track
 @footer:
-        PRINTC C_GREY, " N/P page  A/B side"
+        PRINTC C_GREY, " N/- page  A/B side"
         jsr print_quit_prompt
 bam_loop:
         jsr key_wait
@@ -858,7 +862,7 @@ bam_loop:
 @previous:
         cmp #'Q'
         beq @exit
-        cmp #'P'
+        cmp #'-'
         bne bam_loop
         lda bam_page
         beq bam_loop
@@ -1010,6 +1014,10 @@ alignment_check:
         lda #0
         sta align_loaded
         sta align_done
+        sta align_bad
+        lda #18                 ; DOS has just read track 18: start from there
+        sta align_at
+        lda #0
         sta run_key
         sta testkey
 @release:
@@ -1025,53 +1033,16 @@ alignment_table_next:
         jsr align_mark
         jsr align_dots
         jsr sector_count
-        ora #$80                ; flag: the table does not need the outward sample
         sta align_params
-        lda #0
-        sta sector
-        jsr sector_job
-        bcc @positioned
-        lda state
-        cmp #3
-        bne @unreadable
-        jsr alignment_title
-        jsr comm_fail
-        jmp alignment_failed
-@unreadable:
-        ldx align_done
-        lda #0
-        sta align_read_track,x
-        sta align_center,x
-        sta align_center_attempts,x
-        sta align_between,x
-        sta align_between_attempts,x
-        jmp @recorded
-@positioned:
-        DRV_WRITE align_params, DRV_PARAM, 4
-        bcc :+
-        jsr alignment_title
-        jsr comm_fail
-        jmp alignment_failed
-:
-        RUN_SET align_payload, align_payload_end, $0400, 6, 29
-        lda align_loaded        ; DOS jobs leave $0400 alone: upload only once
-        bne @again
-        jsr drv_run
-        bcs @ran
-        lda #1
-        sta align_loaded
-        bne @ran                ; (carry is still clear)
-@again: jsr drv_run_exec
-@ran:   bcc :+
-        jsr alignment_title
-        jsr head_unknown_comm
-        jmp alignment_failed
-:
+        jsr align_sample
+        jcs alignment_failed
         ldx align_done
         lda drv_buf+26
         sta align_read_track,x
         lda drv_buf+17
         sta align_center,x
+        lda drv_buf+20
+        sta align_why,x
         lda drv_buf+27
         ldy drv_buf+20
         beq :+
@@ -1086,7 +1057,15 @@ alignment_table_next:
         ora #$80
 :
         sta align_between_attempts,x
-@recorded:
+        lda align_center,x      ; no good header with this disk's ID
+        beq @bad
+        txa
+        clc
+        adc #1
+        cmp align_read_track,x
+        beq @good
+@bad:   inc align_bad
+@good:
         lda align_done
         sta align_row
         jsr alignment_cell
@@ -1107,14 +1086,92 @@ alignment_table_next:
         sta testkey
 @up:    jsr key_any
         bne @up
+        jsr align_home
+        jcs alignment_failed
         jsr align_msgs
+        jsr align_count
         jsr end_stopped
         jmp alignment_table_done
 @finished:
+        jsr align_home
+        jcs alignment_failed
         jsr align_msgs
+        jsr align_count
+        bcs @failed
         jsr end_done
+        jmp alignment_table_done
+@failed:
+        jsr end_failed
 alignment_table_done:
         jmp alignment_wait
+
+; The head is moved by the payload, never by DOS jobs, so that an unreadable
+; track cannot lose the position. align_at is where it is now.
+; Move to `track` and sample it. C=1 after printing why that failed.
+align_sample:
+        lda track
+        sta align_params+1
+        sec
+        sbc align_at
+        bcs @in
+        eor #$FF                ; outward: twice the distance, bit 7 set
+        adc #1
+        asl
+        ora #$80
+        bne @store
+@in:    asl
+@store: sta align_move
+        lda track
+        sta align_at
+        DRV_WRITE align_move, DRV_RESULT+15, 1
+        bcs @comm
+        DRV_WRITE align_params, DRV_PARAM, 4
+        bcs @comm
+        RUN_SET align_payload, align_payload_end, $0400, 6, 29
+        lda align_loaded        ; nothing else uses $0400: upload only once
+        bne @again
+        jsr drv_run
+        bcs @lost
+        inc align_loaded
+        rts
+@again: jsr drv_run_exec
+        bcs @lost
+        rts
+@comm:  jsr alignment_title
+        jsr comm_fail
+        sec
+        rts
+@lost:  jsr alignment_title
+        jsr head_unknown_comm
+        sec
+        rts
+
+; Put the head back on track 18 and let DOS reload what the payload overwrote.
+align_home:
+        lda #18
+        sta track
+        jsr sector_count
+        sta align_params
+        jsr align_sample
+        bcs @r
+        jsr sector_init         ; a read error here is the disk's, already shown
+        clc
+@r:     rts
+
+; The bad-track count, if any (C=1).
+align_count:
+        lda align_bad
+        beq @none
+        COLOR C_RED
+        lda #' '
+        jsr vid_putc
+        lda align_bad
+        jsr vid_dec8
+        PRINTLN " bad tracks"
+        sec
+        rts
+@none:  clc
+        rts
 
 ; Rows 20-22 are scratch: result, hint and a progress line.
 align_msgs:
@@ -1222,10 +1279,23 @@ alignment_cell:
         jsr vid_putc
         ldx align_row
         lda align_read_track,x
-        bne :+
-        PRINT "--"
-        jmp @percent
-:       pha
+        bne @found
+        COLOR C_RED             ; no track number read: say why, over the columns
+        lda align_center_attempts,x
+        and #$7F
+        bne @garbled
+        lda align_why,x
+        cmp #1
+        beq @nosync
+        PRINT "no header   "
+        rts
+@nosync:
+        PRINT "no sync     "
+        rts
+@garbled:
+        PRINT "bad header  "
+        rts
+@found: pha
         lda align_row
         clc
         adc #1
@@ -1238,7 +1308,6 @@ alignment_cell:
         pla
         jsr print_pad2
         COLOR C_GREY
-@percent:
         lda #' '
         jsr vid_putc
         lda #0

@@ -37,11 +37,10 @@ memory); re-render after UI changes.
 **Recent changes worth knowing.**
 - Disk error scan (`E`, `G`) is now a per-track table (OK or bad count, first bad
   sector in the summary). It lives in the main overlay, so the menu loads the overlay first.
-- Alignment table: `align` payload is linked at `$0400` and uploaded once; the table skips
-  the outward sample (bit 7 of the sector-count parameter); about 2.4 s per track. Between
-  column shows 0 when nothing is readable there (timeouts at the half-track are normal).
-  The H detail page was removed 2026-11-30, so the payload's outward sample is now unused
-  (could be dropped from `drive/align.s` and `test_align.py`; payload was VICE-verified as is).
+- Alignment table (2026-12-03): DOS no longer positions the head per track. After a failed
+  DOS read the head was not over the requested track (seen in VICE with a damaged G64:
+  good tracks then read as `no sync` or as another track). The payload now steps it
+  (see Alignment below); the unused outward sample and the detail mode are gone.
 - Head exerciser: the manual half-track page was removed 2026-11-30; F6/F7 step and stay
   (`head_step` in `headmanual.s`), keys other than F2/F5/F6/F7 call `head_step_done` first.
 - No track progress during a DOS format (verified in VICE 2026-11-30, true-drive 1541,
@@ -234,13 +233,18 @@ in the table. The first bad sector is kept in `scan_ft/fs/fj`.
 channel on exit or drive change; a first version sent `I` and raw jobs, which looked
 like a format to the user.
 
-**Alignment.** Before each track DOS positions the head with a sector read, then the
-payload samples up to 16 headers at the centre and at the half-track inward, plus the
-outward half-track in detail mode. Percentages are valid headers among candidates
-(data blocks excluded); at the half-track, valid same-ID headers from any standard
-track count. The scan is not Jani's measurement. The `align` payload is linked at `$0400` (DOS buffers 1-3), which DOS jobs leave alone, so the table uploads it once and only re-runs it (`drv_run_exec`) for each track; the table also sets bit 7 of the sector-count parameter to skip the unused outward half-track sample. The wait per track is 1.5 s, about the longest the payload can run without a sync (about 2.4 s a track in all, 35 tracks in about 80 s under VICE); the
-keyboard is sampled every 10 ms during the wait (`run_key` in `drv.s`), which is how
-any key stops it.
+**Alignment.** DOS initializes and reads 18/0 (disk ID, head position known). From then
+until the end only the `align` payload moves the head: `DRV_RESULT+15` ($078F) is the
+number of half-steps (bit 7 outward), the payload sets the speed zone, turns the motor on
+(0.5 s spin-up if it was off), steps, samples up to 16 headers at the centre and half a
+track inward, and leaves the head at the centre. At the end or on stop it is run back to
+track 18 and DOS re-initializes (the payload overwrites the BAM buffer). A comms failure
+mid-way leaves the head unknown. Headers of any disk ID give the track number; only this
+disk's ID counts as valid. The payload is linked at `$0400` and has little room left in
+its three pages. The scan is not Jani's measurement. The keyboard is sampled during the
+wait (`run_key` in `drv.s`), which is how any key stops it. Test damage in VICE with a
+G64 formatted by the emulated drive (`c1541`'s own G64 format writes a different ID into
+the headers from the BAM's).
 
 **Speed payload** (`drive/speed.s`): learns the track and its sector count from the
 first good header, keeps an anchor header and a seen-set, records an event when the

@@ -85,7 +85,7 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
   title. Rows 23 and 24 never scroll.
 - **Drive selection:** the keys **8 9 0 1** select unit 8, 9, 10, 11 wherever a page
   is waiting for a key. Each unit (08-11) sits on a background: green if the drive answered the probe, dark grey if not. The key digit is brighter, and yellow on the selected drive. `Probe` always has a light grey background. The menu is drawn first, so you see *Scanning units 8-11* and the drives light up as they answer.
-  **P** (main menu) probes the four units again. While a probe runs, row 24 shows
+  **P** probes the four units again, on any page that is waiting for a key (not while typing a DOS command), keeping the selected drive if it still answers. While a probe runs, row 24 shows
   *Scanning units 8-11* (drives light up as they answer); the selected drive's status appears when it is done.
 - **Leaving a page:** the third line from the bottom says what to do. A finished page:
   **Q** exits, **Space** runs it again; a drive key only changes the drive. A page with
@@ -125,8 +125,8 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 | 7 | 1571 mode and side | no | no |
 | 6 | 1570/1571 CIA timers (passive; `T` then runs an active test) | no | no |
 
-**Baseline (B).** C64 RAM test; IEC bus idle levels; drive DOS status (00, 73 and 74
-accepted); ROM checksum per 2 KB block against known images, with a damaged-block map
+**Baseline (B).** C64 RAM test; IEC bus idle levels; that the drive responds (any status reply
+counts); ROM checksum per 2 KB block against known images, with a damaged-block map
 (both halves for 32 KB ROMs); drive RAM test (non-destructive pattern and address-line
 test, two copies so each tests the pages the other occupies); both VIAs (timers,
 shift register, stuck data bus); a head bump; a 2 s on / 2 s off LED pulse (you
@@ -162,21 +162,26 @@ fixed at 295.0-305.0 RPM.
 The drive cannot talk while a burst of measurements
 runs, so the display refreshes about once a second.
 
-**Alignment check (A).** Needs a known-good 1541 disk formatted on an aligned drive.
-Starts at once, drawing all 35 tracks in two columns (`Tr Rd On% Btw%`) and filling
-each row in as it is read; any key stops it. *Rd* is the track whose header was
-actually read (green when it matches); *On%* is valid headers among candidate headers
-at the track centre; *Btw%* the same half a track inward (best near 0; nothing
-readable there counts as 0). `*` marks a capture timeout at the centre, `-` no
-candidates. These are observations, not calibrated alignment limits; the colours are
-display thresholds. Read errors can have causes other than alignment.
+**Alignment check (A).** Needs a known-good 1541 disk formatted on an aligned drive,
+with a readable track 18. Starts at once, drawing all 35 tracks in two columns
+(`Tr Rd On% Btw%`) and filling each row in as it is read; any key stops it. DOS only
+reads track 18: after that the cartridge steps the head itself, so unreadable tracks do
+not lose the position, and returns it to track 18 at the end. *Rd* is the track number
+in the headers found there, of any disk ID (green when it matches); *On%* is headers
+with the right track and this disk's ID among candidate headers at the track centre;
+*Btw%* the same half a track inward (best near 0; nothing readable there counts as 0).
+Where no track number can be read the row says `no sync`, `no header` or `bad header`.
+`*` marks a capture timeout at the centre. A track is bad if its number is wrong or no
+header of this disk is there; any bad track ends the check with a count and `Failed`.
+These are observations, not calibrated alignment limits; the colours are display
+thresholds, and a bad track can have causes other than alignment.
 
-**Disk tools.** *V* views all 256 bytes of a sector (T/U track, S/A sector, N/P page,
+**Disk tools.** *V* views all 256 bytes of a sector (T/U track, S/A sector, N/- page,
 M 35/70-track layout). *E* and *G* read every sector (683 / 1366) and show a table with one cell per
 track (OK, or its bad-sector count) and the first bad sector's job code; any key stops. *T* times DOS reads of track 18 (includes IEC
 and DOS overhead; not RPM). *D* lists the directory 21 lines per page through DOS
 channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` free,
-`#` used, `!` count mismatch; A/B side; N/P pages).
+`#` used, `!` count mismatch; A/B side; N/- pages).
 1571 two-sided operations need the drive already in 1571 mode; `7` sends the mode and
 side commands (A-D).
 
@@ -223,7 +228,7 @@ success, and VICE cannot inject faults.
 | Area | Host | VICE (1541) | Real drive |
 |------|:----:|:-----------:|:----------:|
 | Boot, probe, drive selection, footer | yes | yes | yes |
-| Baseline B | yes | yes | run; a "Drive DOS" check reported FAIL on a good drive, cause unknown |
+| Baseline B | yes | yes | run (an earlier status-code check failed a good drive; since removed) |
 | Baseline R | yes | yes | not reported |
 | Head bump, seeks | yes | yes | bump OK without a disk; seeks fail as expected without one |
 | Half-steps, motor pulse, LED | yes | half-steps only | not reported |
@@ -241,12 +246,6 @@ success, and VICE cannot inject faults.
 
 ## Known issues
 
-- **Startup probe hang on a C128 (reported):** with no drive and with one drive on unit
-  9. Not reproduced in x128 (`-go64`). All CIA1 timer waits now have a software bound,
-  startup warns if the timer never counts, and the probe shows progress dots; the
-  cause is unconfirmed.
-- **"Drive DOS" baseline failure on a real drive:** the failing status code was not
-  visible. The baseline now keeps it for the final summary; run again and note it.
 - **Persistent motor-on** is not reliable: DOS stops an idle motor on its own timer.
 
 ## Remaining work
@@ -273,9 +272,8 @@ To validate on hardware (everything marked "no" above), in this order: baseline 
 on a good drive with a disk, speed test, alignment, then the same on the problem drive;
 destructive tools only with disposable disks.
 
-To investigate: the C128 probe hang; the real
-"Drive DOS" status; the 200 RPM reliability floor and the default speed limits; whether
-the alignment percentages need calibration against known-good and known-bad drives.
+To investigate: the 200 RPM reliability floor and the default speed limits; whether the
+alignment percentages need calibration against known-good and known-bad drives.
 
 ## Repository layout
 

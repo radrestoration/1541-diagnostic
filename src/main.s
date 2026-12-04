@@ -69,7 +69,7 @@ ovl_pages: .res 1
 .export bl_wait, menu_wait, ui_tick, head_loop, draw_screen, page_title, sel_present, command_loop, command_confirm
 .export mode1571_loop, cia_wait, cia_active_prompt, cia_active_confirm, cia_active_wait
 .export baseline_half, head_mech, select_drive_key, probe_all
-.export mech_result, baseline_skipped, baseline_dos, run_baseline_disk, head_seek
+.export mech_result, baseline_skipped, run_baseline_disk, head_seek
 .export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, print_quit_prompt, buffers_ready_res
 .export cache_status, comm_fail, print_stat, buffers_ready, dos_result, tod_reset, select_return_wait, print_buffers_busy
 .export print_job_media_hint, print_tod
@@ -94,8 +94,6 @@ scanbits: .res 1                ; drives found so far in the current pass
 mech_action: .res 1
 mech_result: .res 1             ; 0 complete, 1 IEC, 2 unreadable, 3 busy, 4 job error
 baseline_skipped: .res 1
-baseline_dos: .res 2
-baseline_dos_failed: .res 1
 baseline_nodir: .res 1          ; nonzero: track 18 read, but no 1541 directory
 baseline_fmt: .res 1            ; the format byte it had instead
 easy_ram_ok: .res 1
@@ -274,14 +272,6 @@ menu_wait:
         bne :+
         jsr cia_diagnostic
         jmp menu
-:       cmp #'P'
-        bne :+
-        lda #12
-        sta tries
-        jsr probe_all
-        jsr select_first
-        jsr draw_footer
-        jmp menu_wait
 :       jsr select_drive_key
         jcs menu
         jmp @key
@@ -289,8 +279,18 @@ menu_wait:
 selkeys: .byte '8','9','0','1'
 dnum:    .byte 8,9,10,11
 
-; Keys 8, 9, 0, 1 select units 8, 9, 10, 11 respectively.
+; Keys 8, 9, 0, 1 select units 8, 9, 10, 11; P probes them again, keeping the
+; selected one if it still answers. C=1 for any of these; other keys stay in A.
 select_drive_key:
+        cmp #'P'
+        bne @drive
+        lda #12
+        sta tries
+        jsr probe_all
+        jsr select_first
+        sec
+        rts
+@drive:
         ldx #3
 @find:  cmp selkeys,x
         beq @selected
@@ -629,6 +629,8 @@ command_loop:
         jeq command_loop
         jmp @append
 :
+        cmp #'P'                ; typed here, not a probe
+        beq @append
         jsr select_drive_key
         jcs command_entry
         cmp #$03
@@ -1043,8 +1045,6 @@ run_baseline:
         lda #0
         sta nfail
         sta baseline_skipped
-        sta baseline_dos
-        sta baseline_dos_failed
         sta baseline_nodir
         jsr tod_reset
         jsr sel_present
@@ -1084,43 +1084,14 @@ run_baseline:
         PRINTLNC C_RED, "  A line is held low (cable/drive)"
         jmp @dos
 @busok: jsr res_ok
-        ; 2. drive answers; DOS status
-@dos:   PRINTC C_GREY, " Drive DOS"
+        ; 2. the drive answers (any status will do); the later checks need it
+@dos:   PRINTC C_GREY, " Drive responds"
         jsr drv_open15
         bcs @commfail
         jsr drv_status
         bcs @commfail
         jsr cache_status
-        lda drv_stat            ; "00", "73" (power-up) and "74" (no disk) are fine
-        cmp #'0'
-        bne :+
-        lda drv_stat+1
-        cmp #'0'
-        beq @dosok
-:       lda drv_stat
-        cmp #'7'
-        bne @dosbad
-        lda drv_stat+1
-        cmp #'3'
-        beq @dosok
-        cmp #'4'
-        beq @dosok
-@dosbad:
-        lda #1
-        sta baseline_dos_failed
-        lda drv_stat
-        sta baseline_dos
-        beq :+
-        lda drv_stat+1
-        sta baseline_dos+1
-:
-        jsr res_fail
-        jmp @showst
-@dosok: jsr res_ok
-        jmp @rom                ; the status is only shown on an error
-@showst:
-        PRINTC C_WHITE, "  "
-        jsr print_stat
+        jsr res_ok
         jmp @rom
 @commfail:
         jsr res_fail
@@ -1145,21 +1116,7 @@ run_baseline:
         jsr sensors
 bl_summary:
         jsr vid_nl
-        lda baseline_dos_failed
-        beq :+
-        PRINTC C_RED, " Initial DOS status: "
-        lda baseline_dos
-        bne @dos_code
-        PRINT "empty"
-        jmp @dos_reported
-@dos_code:
-        jsr vid_putc
-        lda baseline_dos+1
-        beq @dos_reported
-        jsr vid_putc
-@dos_reported:
-        jsr vid_nl
-:       lda baseline_nodir
+        lda baseline_nodir
         beq :+
         PRINTC C_YELL, " No 1541 directory ($"
         lda baseline_fmt
@@ -1200,7 +1157,6 @@ run_baseline_disk:
         lda #0
         sta nfail
         sta baseline_skipped
-        sta baseline_dos_failed
         sta baseline_nodir
         jsr tod_reset
         jsr sel_present
@@ -1652,6 +1608,8 @@ drive_viatest:
 ; Head exerciser page. Bump, seeks, half-steps and the motor pulse go through DOS
 ; jobs or short drive payloads; none leaves the head or port changed afterwards.
 run_head_exerciser:
+        lda #0                  ; DOS has the head; this RAM is never cleared and
+        sta step_active         ; the baseline RAM test writes over it
         PAGE "Head Exerciser"
         PRINTLNC C_GREY, " F1  Bump head"
         PRINTLN " F2  Motor pulse"

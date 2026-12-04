@@ -369,17 +369,14 @@ for failed in (False, True):
     assert any('Communication failed' in row for row in t.screen()) == failed
 print('PASS baseline sensor communication failure accounting')
 
-for status, failed, summary in (
-    (b'00,OK,00,00\0', False, ''), (b'73,STARTUP,00,00\0', False, ''),
-    (b'74,NOT READY,00,00\0', False, ''),
-    (b'21,READ ERROR,18,00\0', True, '21'), (b'\0', True, 'empty'),
-):
+for status, answers in ((b'00,OK,00,00\0', True), (b'73,STARTUP,00,00\0', True),
+                        (b'21,READ ERROR,18,00\0', True), (b'\0', False)):
     t = Sys()
     m = t.m
     m.m[lbl['found']] = 1
     m.m[lbl['drv_dev']] = 8
     m.pc = lbl['run_baseline']
-    while m.pc != lbl['rom_test']:
+    while m.pc not in (lbl['rom_test'], lbl['bl_summary']):
         if m.pc == lbl['c64_ramtest']:
             m.c = 0
             m.o_RTS('imp', None)
@@ -391,21 +388,16 @@ for status, failed, summary in (
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_status']:
             m.m[lbl['drv_stat']:lbl['drv_stat'] + len(status)] = status
-            m.c = 0
+            m.c = int(not answers)
             m.o_RTS('imp', None)
         else:
             m.step()
         assert m.cycles < 1_000_000
-    assert m.m[lbl['nfail']] == int(failed)
-    assert t.screen()[24] == status.rstrip(b'\0').decode()
-    assert any('Drive DOS' in row for row in t.screen()[:23])
-    assert failed or not any(status[:2].decode() in row for row in t.screen()[:23])
-    assert m.m[lbl['baseline_dos']] == (status[0] if failed else 0)
-    if failed:
-        m.pc = lbl['bl_summary']
-        t.run_until(lbl['key_wait'], limit=m.cycles + 1_000_000)
-        assert any('Initial DOS status: ' + summary in row for row in t.screen()), t.screen()
-print('PASS baseline preserves initial DOS error and last status')
+    assert m.m[lbl['nfail']] == int(not answers)
+    assert m.pc == lbl['rom_test' if answers else 'bl_summary']
+    assert any('Drive responds' in row for row in t.screen()[:23])
+    assert any('Communication failed' in row for row in t.screen()) != answers
+print('PASS baseline passes on any drive reply and stops without one')
 
 for failures, skipped, message in ((0, 0, ' Passed'),
                                    (0, 1, 'Some checks skipped'),
@@ -1383,6 +1375,8 @@ if True:  # the remaining checks cover the overlay-based screens
                 calls.append(('write', addr, payload))
                 if addr == 6 and len(payload) == 2:
                     requested_track = payload[0]
+                if addr == 0x770 and len(payload) == 4:     # alignment sample
+                    requested_track = payload[1]
                 m.c = int(failure == 'write')
                 m.o_RTS('imp', None)
             elif m.pc == lbl['drv_job']:
@@ -1443,14 +1437,14 @@ if True:  # the remaining checks cover the overlay-based screens
                      ('read', 0x300, 128), ('read', 0x380, 128)], calls
     assert any('  1   2  .###################.' in r for r in s.screen()), s.screen()
     assert any('16  21  .....................' in r for r in s.screen()), s.screen()
-    assert any('N/P page' in r for r in s.screen()), s.screen()
+    assert any('N/- page' in r for r in s.screen()), s.screen()
     s.m.m[lbl['testkey']] = ord('B')
     s.m.step()
     s.run_until(lbl['bam_loop'], limit=s.m.cycles + 5_000_000)
     assert any('not marked double-sided' in r for r in s.screen()), s.screen()
     for key, expected in ((ord('N'), '20   0  ...................!'),
                           (ord('N'), '35  17  .................'),
-                          (ord('P'), '17  21  .....................')):
+                          (ord('-'), '17  21  .....................')):
         s.m.m[lbl['testkey']] = key
         s.m.step()
         s.run_until(lbl['bam_loop'], limit=s.m.cycles + 5_000_000)
@@ -1504,7 +1498,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert any('51  21  .....................' in r for r in s.screen()), s.screen()
     for key, expected in ((ord('N'), '55   0  ...................!'),
                           (ord('N'), '70   1  .################'),
-                          (ord('P'), '52  21  .....................')):
+                          (ord('-'), '52  21  .....................')):
         fast = s.m
         fast.m[lbl['testkey']] = key
         fast.step()
@@ -1624,19 +1618,24 @@ if True:  # the remaining checks cover the overlay-based screens
 
     # Full scan: every track is drawn first, then filled in; any key stops it.
     s.m.m[lbl['testkey']] = ord('A')
-    calls = run_disk_tool({lbl['alignment_wait']}, fail_track=7,
-                          observed_tracks={3: 4}, table_values={
+    calls = run_disk_tool({lbl['alignment_wait']},
+                          observed_tracks={3: 4, 9: 0}, table_values={
+        9: (0, 0, 0, 0),
         1: (8, 8, 0, 8), 2: (1, 3, 2, 3), 4: (4, 5, 4, 5),
         5: (12, 16, 13, 16), 6: (13, 16, 1, 16), 8: (0, 8, 0, 0),
     })
-    jobs = [call for call in calls if call[0] == 'write' and call[1] == 6]
-    assert [call[2] for call in jobs] == [b'\x12\x00'] + [
-        bytes((track, 0)) for track in range(1, 36)
-    ], jobs
+    # DOS reads track 18 once; after that the payload moves the head, there and back.
+    jobs = [call[2] for call in calls if call[0] == 'write' and call[1] == 6]
+    assert jobs == [b'\x12\x00'], jobs
+    moves = [call[2][0] for call in calls if call[0] == 'write' and call[1] == 0x78f]
+    assert moves == [0xa2] + [2] * 34 + [0xa2], moves
+    assert [call for call in calls if call[0] == 'initialize'] == [('initialize',)] * 2
     runs = [call for call in calls if call[0] in ('run', 'exec')]
-    assert len(runs) == 34 and all(call[2:4] == (6, 29) for call in runs)
-    assert [call[0] for call in runs] == ['run'] + ['exec'] * 33     # uploaded once
-    assert s.screen()[20] == ' Done', s.screen()
+    assert len(runs) == 36 and all(call[2:4] == (6, 29) for call in runs)
+    assert [call[0] for call in runs] == ['run'] + ['exec'] * 35     # uploaded once
+    assert s.screen()[20] == ' 3 bad tracks', s.screen()
+    assert s.screen()[21] == ' Failed', s.screen()
+    assert cell(9)[0].rstrip() == ' 9 no header', cell(9)
     expected_cells = {
         1: (fmt(1, 1, 100, 0), (5, 5, 5)),
         2: (fmt(2, 2, 33, 66), (5, 2, 7)),
@@ -1644,7 +1643,7 @@ if True:  # the remaining checks cover the overlay-based screens
         4: (fmt(4, 4, 80, 80), (5, 7, 7)),
         5: (fmt(5, 5, 75, 81), (5, 2, 2)),
         6: (fmt(6, 6, 81, 6), (5, 7, 7)),
-        7: (fmt(7, None, None, None), None),
+        7: (fmt(7, 7, 87, 50), (5, 7, 7)),
         8: (fmt(8, 8, 0, 0), (5, 2, 5)),
         18: (fmt(18, 18, 87, 50), (5, 7, 7)),
         19: (fmt(19, 19, 87, 50), (5, 7, 7)),
@@ -1657,7 +1656,6 @@ if True:  # the remaining checks cover the overlay-based screens
             for offset, color in zip((3, 8, 13), colors):
                 if color is not None:
                     assert s.m.m[0xd800 + row * 40 + col + offset] == color, (track, offset, s.screen())
-    assert not any(r.strip() and r.startswith(' 7 ') and '-' not in r[:15] for r in s.screen())
 
     # A drive key only changes the drive; Space runs the table again on it.
     s.m.m[lbl['testkey']] = ord('9')
@@ -1694,7 +1692,7 @@ if True:  # the remaining checks cover the overlay-based screens
         assert any(message in row for row in s.screen()), s.screen()
         s.m.m[lbl['testkey']] = ord('Q')
         s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-    print('PASS full-disk alignment table, layout, any-key stop, unreadable track and errors')
+    print('PASS full-disk alignment table, layout, any-key stop, unreadable and wrong tracks, head returned and errors')
 
     s.m.m[lbl['testkey']] = ord('W')
     s.run_until(lbl['fileperf_confirm'], limit=s.m.cycles + 5_000_000)

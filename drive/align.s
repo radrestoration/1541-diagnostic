@@ -1,11 +1,14 @@
-; Compare header readability at the DOS track and each adjacent half-step.
-; Linked at $0400 so it survives DOS jobs and can be uploaded once.
-; Parameters at DRV_PARAM: sector count (bit 7 set: leave out the outward half-track
-; sample, whose results are then not updated), track, ID2, ID1. Results +16..18 are valid
-; captures, +19..21 timeout codes (0, 1 or 2), +22..24 sync attempts,
-; +25 is the most recently observed center track (zero means none), and
-; +26..28 count candidate headers (data blocks excluded).
-; The caller has already positioned the head with a successful DOS read.
+; Position the head, then compare header readability at the track and half a track
+; inward. Linked at $0400 so it survives DOS jobs and can be uploaded once.
+; Parameters at DRV_PARAM: sector count, track, ID2, ID1. DRV_RESULT+15 is the number
+; of half-steps to move first, bit 7 = outward: DOS loses its place after a failed
+; read, so the head is moved here. It sets the speed zone for the track and leaves the
+; motor running. The caller starts on track 18, where DOS left the head, and moves it
+; back there before DOS is used again.
+; Results: +16/+18 valid captures (centre/between), +19/+21 timeout codes (0, 1 sync,
+; 2 bytes), +22/+24 attempts, +25 the last track seen at the centre, of any disk ID
+; (zero means none), +26/+28 candidate headers (data blocks excluded). +17, +20, +23
+; and +27 are unused.
 .include "../inc/drive.inc"
 .include "rpm_header.inc"
 
@@ -16,7 +19,9 @@ valid = DRV_PARAM+13
 capture_error = DRV_PARAM+14
 rpm_sync_outer = 16
 rpm_capture_via_so = 1
-skip_out = DRV_RESULT+31
+rpm_any_id = 1             ; show the track of any header; count only our ID
+rpm_no_match = 1
+move = DRV_RESULT+15
 candidate = DRV_RESULT+29
 saved_pcr = DRV_RESULT+30
 
@@ -24,12 +29,6 @@ saved_pcr = DRV_RESULT+30
         php
         sei
         cld
-        lda rpm_target_sector   ; split the flag from the sector count
-        and #$80
-        sta skip_out
-        lda rpm_target_sector
-        and #$7f
-        sta rpm_target_sector
         lda #0
         sta DRV_DONE
         sta phase_index
@@ -39,10 +38,58 @@ saved_pcr = DRV_RESULT+30
         and #$f1
         ora #$0e
         sta $1c0c
+        ldx #$60                ; speed zone: tracks 1-17 fastest
+        lda rpm_target_track
+        cmp #18
+        bcc @zone
+        ldx #$40
+        cmp #25
+        bcc @zone
+        ldx #$20
+        cmp #31
+        bcc @zone
+        ldx #0
+@zone:  stx valid
         lda $1c00
-        sta saved_port
+        and #4
+        sta phase_index         ; was the motor already on?
+        lda $1c00
+        and #$9f
+        ora valid
         ora #4
         sta $1c00
+        lda phase_index
+        bne @step
+        lda #20                 ; ~0.5 s to spin up
+        sta phase_index
+@spin:  jsr settle
+        dec phase_index
+        bne @spin
+@step:  lda move
+        and #$7f
+        beq @placed
+        dec move
+        ldx #1                  ; one half-step inward ...
+        lda move
+        bpl @dir
+        ldx #3                  ; ... or outward
+@dir:   stx valid
+        lda $1c00
+        clc
+        adc valid
+        and #3
+        sta valid
+        lda $1c00
+        and #$fc
+        ora valid
+        sta $1c00
+        jsr settle
+        jmp @step
+@placed:
+        lda #0
+        sta phase_index
+        lda $1c00
+        sta saved_port
         jsr settle
 next_phase:
         lda #0
@@ -83,9 +130,13 @@ sample:
         lda rpm_decoded+2
         cmp rpm_target_sector
         bcs :+
-        inc valid
-        jmp :+
 @between:
+        lda rpm_decoded+4       ; a header left from another format has a track
+        cmp rpm_target_id2      ; number worth showing, but is not a good one
+        bne :+
+        lda rpm_decoded+5
+        cmp rpm_target_id1
+        bne :+
         inc valid
 :
         lda attempts
@@ -101,52 +152,25 @@ sample_done:
         sta DRV_RESULT+22,x
         lda candidate
         sta DRV_RESULT+26,x
-        inc phase_index
         lda phase_index
-        cmp #1
-        bne :+
-        lda skip_out
-        beq :+
-        inc phase_index
-:
-        lda phase_index
-        cmp #3
-        beq restore
-        lda phase_index
-        cmp #2
-        bne :+
+        bne restore
+        lda #2                  ; again, half a track inward
+        sta phase_index
         lda saved_port
-        ora #4
-        sta $1c00
-        jsr settle
-:
-        lda saved_port
-        and #3
-        ldx phase_index
-        cpx #1
-        bne @in
         clc
-        adc #3
-        bne @phase
-@in:    clc
         adc #1
-@phase:
         and #3
         sta valid
         lda saved_port
         and #$fc
-        ora #4
         ora valid
         sta $1c00
         jsr settle
         jmp next_phase
 restore:
         lda saved_port
-        ora #4
         sta $1c00
         jsr settle
-        lda saved_port
-        sta $1c00
         lda saved_pcr
         sta $1c0c
         lda #$a5

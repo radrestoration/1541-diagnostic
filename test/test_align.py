@@ -19,10 +19,11 @@ def header(track=18, sector=0, id2=0x49, id1=0x44, block=8):
     return (bits << 4).to_bytes(8, 'big')
 
 
-def run(port, irq, mode, period=32, offset=0, skip=0):
+def run(port, irq, mode, period=32, offset=0, move=0):
     m = Machine()
     m.m[0x400:0x400 + len(payload)] = payload
-    m.m[0x770:0x774] = bytes((19 | skip, 18, 0x49, 0x44))
+    m.m[0x770:0x774] = bytes((19, 18, 0x49, 0x44))
+    m.m[0x78f] = move
     m.m[0x1c00] = port
     m.m[0x1c0c] = 0xa2
     m.i = irq
@@ -46,7 +47,7 @@ def run(port, irq, mode, period=32, offset=0, skip=0):
         nonlocal ready, last, latch
         slot, phase = divmod(m.cycles, 10_000)
         no_sync = mode == 'no-sync' or (mode == 'out-no-sync'
-                                         and m.m[0x1c00] & 3 == ((port + 3) & 3))
+                                         and m.m[0x1c00] & 3 == ((port + move + 1) & 3))
         if not no_sync and mode != 'no-byte' and phase >= 400 + period + offset:
             index = min((phase - 400 - period - offset) // period, 7)
             if (slot, index) > last:
@@ -59,7 +60,7 @@ def run(port, irq, mode, period=32, offset=0, skip=0):
         nonlocal ready
         phase = m.cycles % 10_000
         no_sync = mode == 'no-sync' or (mode == 'out-no-sync'
-                                         and m.m[0x1c00] & 3 == ((port + 3) & 3))
+                                         and m.m[0x1c00] & 3 == ((port + move + 1) & 3))
         if addr == 0x1c00:
             sync = not no_sync and 200 <= phase < 400
             return (value & 0x7f) | (0 if sync else 0x80)
@@ -72,7 +73,7 @@ def run(port, irq, mode, period=32, offset=0, skip=0):
 
     def write(addr, value):
         if addr == 0x1c00:
-            writes.append(value)
+            writes.append(value & 0x7f)         # bit 7 is the SYNC input
         elif addr == 0x1c0c:
             pcr_writes.append(value)
         elif 0x1800 <= addr <= 0x1fff:
@@ -86,18 +87,19 @@ def run(port, irq, mode, period=32, offset=0, skip=0):
     assert m.i == irq and m.m[0x77f] == 0xa5
     assert m.m[0x1c0c] == 0xa2
     assert pcr_writes == [0xae, 0xa2], pcr_writes
-    assert m.m[0x1c00] == writes[0] & ~4 | (port & 4)
-    base = writes[0]
-    center = base & 3
-    if skip:
-        assert writes == [base, base, (base & 0xfc) | ((center + 1) & 3), base, port | 0x80], writes
-        assert m.m[0x791] == 0 and m.m[0x794] == 0       # outward sample left out
-        return m.m[0x790:0x799], m.m[0x79a:0x79d]
-    assert writes == [base, (base & 0xfc) | ((center + 3) & 3), base,
-                      (base & 0xfc) | ((center + 1) & 3), base, port | 0x80], writes
+    first = (port & 0x1f) | 0x44                 # zone for track 18, motor on
+    assert writes[0] == first, writes
+    steps = move & 0x7f
+    delta = -1 if move & 0x80 else 1
+    moved = [(first & 0xfc) | ((first + delta * n) & 3) for n in range(1, steps + 1)]
+    base = moved[-1] if moved else first
+    inward = (base & 0xfc) | ((base + 1) & 3)
+    assert writes == [first] + moved + [inward, base], writes
     result = m.m[0x790:0x79d]
     if mode == 'wrong':
         assert result[9] == 17
+    elif mode == 'wrong-id':
+        assert result[9] == 18             # reported, though not counted
     elif mode in ('valid', 'out-no-sync', 'alternating'):
         assert result[9] == 18
     else:
@@ -108,26 +110,27 @@ def run(port, irq, mode, period=32, offset=0, skip=0):
 for port in (0x00, 0x03, 0x54, 0xff):
     for irq in (0, 1):
         assert run(port, irq, 'valid') == (
-            bytes((16, 16, 16, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16)))
+            bytes((16, 0, 16, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16)))
 for period in (26, 28, 30, 32):
     for offset in range(0, period, 4):
         assert run(0x54, 0, 'valid', period, offset) == (
-            bytes((16, 16, 16, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16)))
+            bytes((16, 0, 16, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16)))
 for mode, expected, candidates in (
-    ('wrong', bytes((0, 16, 16, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16))),
-    ('wrong-id', bytes((0, 0, 0, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16))),
-    ('invalid-track', bytes((0, 0, 0, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16))),
-    ('invalid-sector', bytes((0, 0, 0, 0, 0, 0, 16, 16, 16)), bytes((16, 16, 16))),
-    ('no-sync', bytes((0, 0, 0, 1, 1, 1, 1, 1, 1)), bytes((0, 0, 0))),
-    ('no-byte', bytes((0, 0, 0, 2, 2, 2, 1, 1, 1)), bytes((0, 0, 0))),
-    ('out-no-sync', bytes((16, 0, 16, 0, 1, 0, 16, 1, 16)), bytes((16, 0, 16))),
+    ('wrong', bytes((0, 0, 16, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16))),
+    ('wrong-id', bytes((0, 0, 0, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16))),
+    ('invalid-track', bytes((0, 0, 0, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16))),
+    ('invalid-sector', bytes((0, 0, 0, 0, 0, 0, 16, 0, 16)), bytes((16, 0, 16))),
+    ('no-sync', bytes((0, 0, 0, 1, 0, 1, 1, 0, 1)), bytes((0, 0, 0))),
+    ('no-byte', bytes((0, 0, 0, 2, 0, 2, 1, 0, 1)), bytes((0, 0, 0))),
+    ('out-no-sync', bytes((16, 0, 0, 0, 0, 1, 16, 0, 1)), bytes((16, 0, 0))),
 ):
     assert run(0x54, 0, mode) == (expected, candidates)
-skipped, _ = run(0x54, 0, 'valid', skip=0x80)
-assert skipped[0] == 16 and skipped[2] == 16 and skipped[1] == 0, skipped   # outward sample left out
+for move in (1, 2, 34, 0x82, 0xa2):                # in and out, up to 17 tracks
+    assert run(0x54, 0, 'valid', move=move)[0][0] == 16
+run(0x00, 0, 'valid', move=2)                      # motor was off: spins up first
 observed, candidates = run(0x54, 0, 'alternating')
-assert all(0 < n < 16 for n in candidates), candidates
-assert observed[:3] == candidates, (observed, candidates)
+assert all(0 < n < 16 for n in (candidates[0], candidates[2])), candidates
+assert (observed[0], observed[2]) == (candidates[0], candidates[2]), (observed, candidates)
 
 
 def worst_case_capture_time():
@@ -177,7 +180,7 @@ def worst_case_capture_time():
     m.step_hook = signal
     m.call(0x400, max_cycles=9_000_000)
     assert m.m[0x77f] == 0xa5
-    assert m.m[0x790:0x799] == bytes((16, 16, 16, 0, 0, 0, 16, 16, 16))
+    assert m.m[0x790:0x799] == bytes((16, 0, 16, 0, 0, 0, 16, 0, 16))
     assert m.cycles < 9_000_000, m.cycles
 
 
