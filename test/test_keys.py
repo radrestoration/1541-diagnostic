@@ -5,10 +5,11 @@ import os, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sim6502 import Machine
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-CC65 = os.path.expanduser('~/retro/emulators/cc65/bin/')
+import toolcfg                                   # (stand-in for rad-tools common/toolcfg.py: CC65_HOME / tools.cfg, else PATH)
+CA65, LD65 = toolcfg.tool('CA65'), toolcfg.tool('LD65')
 def sh(*a): subprocess.run(a, check=True, cwd=ROOT)
-sh(CC65+'ca65', '-I', '.', '-o', 'build/keys_t.o', 'src/keys.s')
-sh(CC65+'ld65', '-C', 'test/keys_test.cfg', '-o', 'build/keys_t.bin', '-Ln', 'build/keys_t.lbl', 'build/keys_t.o')
+sh(CA65, '-I', '.', '-o', 'build/keys_t.o', 'src/keys.s')
+sh(LD65, '-C', 'test/keys_test.cfg', '-o', 'build/keys_t.bin', '-Ln', 'build/keys_t.lbl', 'build/keys_t.o')
 lbl = {}
 for l in open(os.path.join(ROOT, 'build/keys_t.lbl')):
     p = l.split()

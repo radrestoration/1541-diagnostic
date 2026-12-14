@@ -7,3 +7,6 @@ diagnostic-test.d64
 # Third-party material kept locally for reference only; not part of this project.
 DRIVES/
 *.zip
+
+# local tool paths (copy tools.cfg.tmpl)
+tools.cfg
