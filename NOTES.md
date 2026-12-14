@@ -71,7 +71,7 @@ memory); re-render after UI changes.
   the loader and start-up. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000
   with $01=$36 (so it must be in the $E000 window); overlays are unpacked on demand with
   $01=$37 by a loader that sits below $A000; the program runs with $01=$35.
-  `tools/mkrom16.py` places the chunks. Own packer `tools/lzpack.py` + unpacker
+  `tools/mkrom16.py` places the chunks. Own packer (rad-tools `pack/lzrep.py`, once `tools/lzpack.py`) + unpacker
   `src/rom/unpack.inc` (replaced LZSA2: better ratio, smaller code, runs from ROM).
   About 380 bytes free with all features (189 at $A000, 195 at $E000). Tried and rejected:
   sharing repeated code (talk/untalk, seek-failed message, CIA ROM check) cost 18 packed

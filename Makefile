@@ -109,7 +109,7 @@ build/easyflash.bin: build/diag.bin build/overlay.bin build/fileoverlay.bin buil
 build/rpm_test.bin: build/rpm_math.o test/rpm.cfg
 	$(LD65) -C test/rpm.cfg -Ln build/rpm_test.lbl -o $@ build/rpm_math.o
 
-# 16 KB ROM build (One ROM): the whole program, packed (tools/lzpack.py).
+# 16 KB ROM build (One ROM): the whole program, packed (rad-tools pack/lzrep.py).
 
 rom16: 1541-diagnostic.crt
 	CA65='$(CA65)' LD65='$(LD65)' sh tools/rom16.sh $(OBJS)

@@ -1,4 +1,4 @@
-; unpack.inc -- unpacker for the format written by tools/lzpack.py (described there).
+; unpack.inc -- unpacker for the format written by rad-tools pack/lzrep.py (described there).
 ; Set up_src and up_dst, then jsr unpack. Runs from ROM or RAM; no self-modification.
 up_src   = $F6                  ; zero page the program does not use
 up_dst   = $F8
