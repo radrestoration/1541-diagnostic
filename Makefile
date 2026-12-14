@@ -39,6 +39,13 @@ build/align.bin: drive/align.s drive/rpm_capture_impl.inc drive/rpm_header.inc d
 	$(CA65) -I drive -o build/align.o drive/align.s
 	$(LD65) -C drive/drv0400.cfg -o $@ build/align.o
 
+# Not yet in the cartridge: built for its host test.
+build/format_tables.inc: tools/mkgcr.py
+	python3 tools/mkgcr.py $@
+build/format.bin: drive/format.s drive/format.inc inc/drive.inc drive/drvformat.cfg build/format_tables.inc
+	$(CA65) -I drive -I build -o build/format.o drive/format.s
+	$(LD65) -C drive/drvformat.cfg -o $@ build/format.o
+
 # Payloads that share the capture/decoder includes.
 build/speed.bin: drive/speed.s drive/rpm_capture_impl.inc drive/rpm_header.inc drive/rpm_header_impl.inc inc/drive.inc drive/drv.cfg
 	$(CA65) -I drive -o build/speed.o drive/speed.s
@@ -56,7 +63,7 @@ build/ramtest_b.bin: drive/ramtest.s inc/drive.inc drive/drv0500.cfg
 build/%.o: src/%.s inc/hw.inc inc/drive.inc src/refs.inc $(PAYLOADS:%=build/%.bin)
 	$(CA65) -I . -o $@ $<
 
-build/sector.o: src/sector.s inc/hw.inc inc/drive.inc build/align.bin build/ciatest.bin
+build/sector.o: src/sector.s inc/hw.inc inc/drive.inc drive/format.inc build/align.bin build/ciatest.bin build/format.bin
 	$(CA65) -I . -o $@ $<
 
 build/fileperf.o: src/fileperf.s inc/hw.inc inc/drive.inc
@@ -102,7 +109,7 @@ rom16: 1541-diagnostic.crt
 rom16-test: rom16
 	python3 -I test/vice_rom16.py
 
-test: 1541-diagnostic.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin
+test: 1541-diagnostic.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_test.bin build/format.bin
 	python3 -I test/test_ramtest.py
 	python3 -I test/test_keys.py
 	python3 -I test/test_menu.py
@@ -117,6 +124,7 @@ test: 1541-diagnostic.crt build/rpm_header.bin build/rpm_capture.bin build/rpm_t
 	python3 -I test/test_headmanual.py
 	python3 -I test/test_reverse.py
 	python3 -I test/test_align.py
+	python3 -I test/test_format.py
 	python3 -I test/test_rpm_math.py
 	python3 -I test/test_rpm_header.py
 	python3 -I test/test_rpm_capture.py

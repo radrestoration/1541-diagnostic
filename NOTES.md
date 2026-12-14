@@ -55,15 +55,16 @@ memory); re-render after UI changes.
   once a second; figures are over the last 10 readings; keeps trying until a key is
   pressed and shows header/no-sync/bad counts and DOS's own status while it has nothing.
   The payload's mode 1 (stop motor and rest) and first-header timing are now unused.
-- "Initialize disk" menu entry removed; `Q/F` is quick/slow format; `K` (full DOS format
-  with name and ID) still works but is not listed.
+- "Initialize disk" menu entry removed. 2026-12-06: `F` is our own format (see Format
+  below); the old slow format is `Z`, DOS `K` stays hidden; the quick format `Q` was removed (the stress test keeps its own `N:` use).
 - Fixed in the file performance test: the outer reads skip the buffer guard because DOS
   leaves buffer 3 flagged after a file write.
 
 **Open items and decisions waiting.**
-- To do (2026-12-03, user is first checking everything): DOS format (`K`) is not on the
-  main menu: list it (`Q/K/F  Quick/DOS/Slow format`) or drop it (quick format already
-  falls back to a full format). Finished pages still show `Y to start` above the result.
+- To do: decide which of Q, K and Z (hidden formats) to keep now that F is our own.
+  Format needs real-drive timing (about 51 s emulated, mostly the fixed 1 s wait per
+  track) and a look at the 2% allowance for a fast motor. Finished pages still show
+  `Y to start` above the result.
   `make vice-test` and `make rom16-test` passed 2026-12-03 before the v0.2 release.
 - 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
   `make rom16` / `make rom16-test`. All features (1571 included); `-D ROM16` only changes
@@ -128,6 +129,10 @@ memory); re-render after UI changes.
 - The 1541 drive cannot answer while a payload runs; never poll it during one (see
   Drive payloads). Payloads that must survive DOS jobs belong in `$0400-$06FF`.
 - VICE console mode crashes at start-up often; the helper scripts retry.
+- The `DATA` segment (`$0800`, `type = bss`) is never cleared at start-up and the baseline
+  C64 RAM test overwrites it: a variable there must be set before it is used.
+- The drive-side format code and its tables are checked by `test/test_format.py` against a
+  modelled rotating track; a 1 KB payload cannot grow past `$0700` (see Format).
 
 ## Architecture
 
@@ -229,6 +234,26 @@ cell per track (`scan_place` maps track to row and column: two columns for 35 tr
 for 70). Progress dots from `ui_tick` are parked on row 22 (`align_dots`) so they do not land
 in the table. The first bad sector is kept in `scan_ft/fs/fj`.
 
+**Format (F)** (`sector.s` main overlay; payload `drive/format.s`, one track per run).
+The C64 sends track, ID1, ID2 and a head move (`$FF` = knock against the stop and end on
+phase 0, which is track 1; then 2 half-steps in per track) to `$0770`, loads the payload at
+`$0300` once and runs it with a fixed wait (14 x 250 ms for the first, 4 after); results are
+status, failing sector and sector count (`drive/format.inc`). The payload erases the track
+with $55 for 33 pages, writes sync, header, gap, sync and data for every sector, then reads
+it back and compares against the same tables: nothing is decoded. The header is split: five
+coded bytes per sector at `$0700` and a shared tail (ID and $0F $0F) after them. Empty data
+blocks are one first group plus 64 repeated ones (`tools/mkgcr.py` makes `gtab`); sector 18/0
+gets the link 18/1 and the DOS version byte `A`, because DOS answers 73 to `N:` without it
+(it takes the ID from the headers, not the BAM). When all 35 tracks pass the C64 bumps the
+head (job `$C0`, so DOS knows where it is) and sends `N:DIAGNOSTIC`, which writes BAM and
+directory. Gaps (6, 9, 14, 6 bytes by zone) leave about 2% for a fast motor; DOS's own
+format leaves 1.4%. Code budget: `$0300-$06FF` plus the header table up to the parameters at
+`$0770`; `drvformat.cfg` stops the code at `$0700`. Byte timing is tight: a write must land
+within about 18 cycles of the previous gap, so each group is straight code and the choice of
+groups is made outside the byte stream; `test_format.py` fails on any missed byte except in
+the $55 gap and compares every block against `mkgcr.py`. Not in the 16 KB ROM (`-D ROM16`
+aliases `disk_format` to the slow format).
+
 **Directory** opens `$` on DOS channel 0 and reads the BASIC listing, closing the
 channel on exit or drive change; a first version sent `I` and raw jobs, which looked
 like a format to the user.
@@ -261,10 +286,11 @@ timeout, `$04/$08` timer B. Control byte: `$01/$02` missing A/B interrupt status
 clocked by A, `$80` masked interrupt reported. It checks the ICR status bit, not the
 IRQ line.
 
-**File performance** (after any file write the DOS leaves buffer 3 flagged in `$024F` although no channel owns it, so the outer reads use `sector_init_unchecked`; the guard ran at the start) writes `DIAG-PERF` (type P) on a data channel without the DOS
+**Stress test (W)** (after any file write the DOS leaves buffer 3 flagged in `$024F` although no channel owns it, so the outer reads use `sector_init_unchecked`; the guard ran at the start) writes `DIAG-PERF` (type P) on a data channel without the DOS
 overwrite modifier, verifies EOI and every byte on read-back, scratches it with
-`S0:DIAG-PERF` and then reads the outer tracks with DOS jobs. A file-exists status
-stops it without scratching.
+`S0:DIAG-PERF` and then reads tracks 1 and 35 with DOS jobs, then runs the track passes. The disk is
+formatted first, so a file-exists status cannot happen. (The earlier 1 KB file
+performance test was folded into this.)
 
 ## Testing
 

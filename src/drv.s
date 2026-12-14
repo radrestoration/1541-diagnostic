@@ -262,6 +262,11 @@ drv_status:
         sta drv_stat,y
         jsr iec_untalk
         bcs @e
+        lda drv_stat            ; a DOS status starts with a digit; a drive still busy
+        cmp #'0'                ; with a command can answer a lone $FF instead
+        bcc @e
+        cmp #'9'+1
+        bcs @e
         rts
 @e:     jsr iec_abort
         sec

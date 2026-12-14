@@ -185,39 +185,18 @@ def main():
         assert result == {"track": b"\1", "badlo": b"\1", "badhi": b"\0"}, result
         print("PASS scan: injected track 1 sector 0 error counted and cancelled", flush=True)
 
-        perf_image = tmp / "performance.d64"
-        perf_image.write_bytes(image.read_bytes())
-        result = execute(tmp, "performance",
-                         [("W", "fileperf_confirm"), ("Y", "fp_outer"),
-                          (None, "fileperf_wait")],
-                         {"fp_failed": 1, "fp_owned": 1, "fp_channel": 1,
-                          "fp_page": 1, "fp_index": 1, "track": 1, "sector": 1,
-                          "drv_stat": 40, "iec_err": 1, "sector_state": 1,
-                          "drv_buf": 1}, perf_image,
-                         timeout=90)
-        assert result["fp_failed"] == b"\0", result
-        listing = subprocess.run(["c1541", "-attach", str(perf_image), "-list"],
-                                 check=True, stdout=subprocess.PIPE, text=True).stdout
-        assert "DIAG-PERF" not in listing and "HELLO" in listing, listing
-        print("PASS file performance: 1024-byte write, read verification and deletion", flush=True)
-        if result["track"] != b"\x23" or result["sector"] != b"\x11":
-            failures.append("file-performance outer reads did not finish: " + repr(result))
-            print("FAIL file-performance outer reads:", result, flush=True)
-        else:
-            print("PASS file-performance outer-track reads", flush=True)
-
         stress_image = tmp / "stress.d64"
         stress_image.write_bytes(image.read_bytes())
         labels["screen"] = 0x400
         result = execute(tmp, "stress",
-                         [("W", "fileperf_confirm"), ("F", "fileperf_format_confirm"),
-                          ("Y", "fileperf_wait")],
+                         [("W", "fileperf_confirm"), ("Y", "fileperf_wait")],
                          {"fp_pass": 1, "fp_failed": 1, "screen": 880}, stress_image,
                          timeout=900)
         shown = "".join(chr(c + 96 if 1 <= c <= 26 else c) for c in
                         (b & 127 for b in result["screen"]))
         shown = "\n".join(shown[i:i + 40].rstrip() for i in range(0, 880, 40))
         print(shown, flush=True)
+        assert "Read track 35" in shown and "Pass 3 verify" in shown, shown
         assert result["fp_pass"] == b"\x04" and result["fp_failed"] == b"\0", shown
         listing = subprocess.run(["c1541", "-attach", str(stress_image), "-list"],
                                  check=True, stdout=subprocess.PIPE, text=True).stdout
@@ -229,10 +208,44 @@ def main():
         print("PASS stress test: format, 32 KB file, three passes on tracks 35, 18 and 1",
               flush=True)
 
+        # Our own format, on a disk that has never been formatted: every track must
+        # verify, and DOS must then see an empty 1541 disk with the ID we wrote.
+        blank = tmp / "blank.d64"
+        blank.write_bytes(bytes(174848))
+        result = execute(tmp, "fmt", [("F", "fmt_confirm"), ("Y", "fmt_wait")],
+                         {"fmt_bad": 1}, blank, timeout=900)
+        assert result == {"fmt_bad": b"\0"}, result
+        listing = subprocess.run(["c1541", "-attach", str(blank), "-list"],
+                                 check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert '"diagnostic' in listing.lower() and " di 2a" in listing.lower(), listing
+        assert "664 blocks free" in listing.lower(), listing
+        print("PASS F format: blank disk, 35 tracks verified, empty directory with ID DI",
+              flush=True)
+
+        again = tmp / "again.d64"
+        again.write_bytes(image.read_bytes())
+        result = execute(tmp, "fmt2", [("F", "fmt_confirm"), ("Y", "fmt_wait")],
+                         {"fmt_bad": 1}, again, timeout=900)
+        listing = subprocess.run(["c1541", "-attach", str(again), "-list"],
+                                 check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert result == {"fmt_bad": b"\0"} and "HELLO" not in listing.upper(), (result, listing)
+        assert "664 blocks free" in listing.lower(), listing
+        print("PASS F format: a used disk is erased", flush=True)
+
+        locked = tmp / "locked.d64"
+        locked.write_bytes(image.read_bytes())
+        before = digest(locked)
+        result = execute(tmp, "fmt3", [("F", "fmt_confirm"), ("Y", "fmt_wait")],
+                         {"fmt_bad": 1, "fmt_first": 1, "fmt_stat": 1}, None,
+                         timeout=300, extra=("-attach8ro", str(locked)))
+        assert result == {"fmt_bad": b"\1", "fmt_first": b"\1", "fmt_stat": b"\2"}, result
+        assert digest(locked) == before
+        print("PASS F format: write-protected disk stops on track 1, disk untouched", flush=True)
+
         format_image = tmp / "format.d64"
         format_image.write_bytes(image.read_bytes())
         result = execute(tmp, "format",
-                         [("F", "format_confirm"), ("Y", "format_sector"),
+                         [("Z", "format_confirm"), ("Y", "format_sector"),
                           ("Q", "format_cancel_after")],
                          {"track": 1, "sector": 1, "job_res": 1}, format_image,
                          timeout=180)

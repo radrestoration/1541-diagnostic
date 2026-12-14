@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise EasyFlash file performance protocol and cleanup with stubbed IEC."""
+"""Exercise the EasyFlash stress test protocol and cleanup with stubbed IEC."""
 import os
 import sys
 
@@ -32,7 +32,7 @@ writes = []
 
 def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
         fail=None, allocated=0, unit=8, outer_error=None, cancel_outer=None,
-        init_status=b'00, OK,00,00\0', format_first=False, close_retries=0,
+        init_status=b'00, OK,00,00\0', write_error=None, close_retries=0,
         format_status=b'00, OK,00,00\0', format_confirm='Y', bad_data=None):
     m = Machine()
     m.m[0x8000:0xc000] = rom
@@ -53,18 +53,14 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
     statuses = list(statuses or [b'00, OK,00,00\0'] * 5 +
                     [b'01, FILES SCRATCHED,01,00\0'])
     selected = False
-    format_selected = False
-    size = 32768 if format_first else 1024
+    size = 32768
     disk = {}
     header = None
     while m.pc != labels['fileperf_wait']:
         if m.pc == labels['fileperf_confirm'] and not selected:
-            m.m[labels['testkey']] = ord('F' if format_first else 'Y')
-            selected = True
-        if m.pc == labels['fileperf_format_confirm'] and not format_selected:
             m.m[labels['testkey']] = ord(format_confirm)
-            format_selected = True
-        if format_first and format_confirm == 'Q' and format_selected and m.pc in (labels['fileperf_confirm'], 0x2000):
+            selected = True
+        if format_confirm == 'Q' and selected and m.pc == labels['fp_exit']:
             return m, calls, outgoing, incoming, screen(m)
         if m.pc == labels['drv_open15']:
             calls.append(('open15',))
@@ -125,11 +121,11 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             if m.a == 0x90:
                 disk[header] = buffer
                 writes.append(header)
-            elif format_first:
+            else:
                 m.m[labels['sector_state']] = 0
             jobs.append(header)
             calls.append(('job', header))
-            m.m[labels['job_res']] = 3 if header == outer_error else 1
+            m.m[labels['job_res']] = 3 if (header == outer_error or header == write_error and m.a == 0x90) else 1
             if len(jobs) == cancel_outer:
                 m.m[labels['testkey']] = ord('Q')
             m.c = int(fail == 'outer-job')
@@ -183,7 +179,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             m.o_RTS('imp', None)
         else:
             m.step()
-        assert m.cycles < (200_000_000 if format_first else 10_000_000), hex(m.pc)
+        assert m.cycles < 200_000_000, hex(m.pc)
     return m, calls, outgoing, incoming, screen(m)
 
 
@@ -194,40 +190,39 @@ for secondary, expected in ((0xf1, b'DIAG-PERF,P,W'), (0xf2, b'DIAG-PERF,P,R')):
     assert bytes(byte for byte, _ in sent) == expected
     assert [i for i, (_, eoi) in enumerate(sent) if eoi] == [len(expected) - 1]
 sent = [(byte, eoi) for channel, byte, eoi in outgoing if channel == 0x61]
-assert bytes(byte for byte, _ in sent) == bytes(i % 256 ^ (i // 256) for i in range(1024))
-assert [i for i, (_, eoi) in enumerate(sent) if eoi] == [1023]
-assert incoming == 1024
+assert bytes(byte for byte, _ in sent) == bytes(i % 256 ^ (i // 256) for i in range(32768))
+assert [i for i, (_, eoi) in enumerate(sent) if eoi] == [32767]
+assert incoming == 32768
 assert ('command', b'S0:DIAG-PERF') in calls
+assert calls[:4] == [('open15',), ('allocation',), ('command', b'N:DIAG-PERF,DP'),
+                     ('format-status', 120)], calls
 assert any(row.startswith(' Read and verify') and row.endswith('00:00.0') for row in rows), rows
 assert any(row.startswith(' Delete test file') and row.endswith('OK') for row in rows), rows
-assert any(row.startswith(' Write 1 KB') for row in rows) and '' not in rows[3:8], rows
-assert [item[1] for item in calls if item[0] == 'job'] == (
+assert any(row.startswith(' Write 32 KB') for row in rows) and '' not in rows[3:8], rows
+assert [item[1] for item in calls if item[0] == 'job'][:38] == (
     [(1, sec) for sec in range(21)] + [(35, sec) for sec in range(17)])
 assert any(row.startswith(' Read track 1 ') and row.endswith('00:00.0') for row in rows), rows
 assert any(row.startswith(' Read track 35') and row.endswith('00:00.0') for row in rows), rows
-writes.clear()
-_, calls, outgoing, incoming, rows = run(format_first=True)
-assert calls[:4] == [('open15',), ('allocation',), ('command', b'N:DIAG-PERF,DP'),
-                     ('format-status', 120)], calls
-assert incoming == 32768 and ('command', b'S0:DIAG-PERF') in calls
-sent = bytes(byte for channel, byte, eoi in outgoing if channel == 0x61)
-assert sent == bytes(i % 256 ^ (i // 256) for i in range(32768))
 one_pass = ([(35, s) for s in range(17)] + [(18, s) for s in range(2, 19)] +
             [(1, s) for s in range(21)])
 assert writes == one_pass * 3, writes[:5]
 assert any(row.startswith(' Pass 3 verify') and row.endswith('00:00.0') for row in rows), rows
 assert any(row == ' Passed' for row in rows), rows
 writes.clear()
-_, _, _, _, rows = run(format_first=True, bad_data=(18, 4))
+_, _, _, _, rows = run(bad_data=(18, 4))
 assert any('Track 18 sector 4 data differs' in row for row in rows), rows
+assert any(row == ' Byte $00 wrote $16 read $17' for row in rows), rows
+assert any(row == ' Bytes differing: 2' for row in rows), rows
+assert any(row.startswith(' After 00:00.0') for row in rows), rows
 assert ' Failed' in rows, rows
 assert writes == one_pass and not any('Pass 2' in row for row in rows), rows
 writes.clear()
-_, _, _, _, rows = run(format_first=True, outer_error=(35, 0))
-assert writes == [(35, 0)] and any('Track 35 sector 0 job $03' in row for row in rows), rows
-_, calls, _, incoming, _ = run(format_first=True, format_confirm='Q')
+_, _, _, _, rows = run(write_error=(35, 0))
+assert writes == [(35, 0)] and any('Track 35 sector 0 job $03 no sync' in row for row in rows), rows
+assert any(row.startswith(' After ') for row in rows), rows
+_, calls, _, incoming, _ = run(format_confirm='Q')
 assert not calls and not incoming
-_, calls, _, incoming, rows = run(format_first=True, allocated=1)
+_, calls, _, incoming, rows = run(allocated=1)
 assert calls == [('open15',), ('allocation',)] and not incoming
 assert any('buffers in use' in row for row in rows)
 for options, message in (
@@ -235,7 +230,7 @@ for options, message in (
     ({'fail': 'format-status'}, 'Format outcome unknown'),
     ({'format_status': b'26, WRITE PROTECT ON,00,00\0'}, '26, WRITE PROTECT'),
 ):
-    _, calls, _, incoming, rows = run(format_first=True, **options)
+    _, calls, _, incoming, rows = run(**options)
     assert any(message in row for row in rows), rows
     assert not incoming and not any(call[0] == 'listen' for call in calls), calls
 _, _, _, _, rows = run(statuses=[b'00, OK,00,00\0'] * 5 +
@@ -257,8 +252,8 @@ for options, message, scratched in (
     ({'fail': 'write'}, 'Communication failed', True),
     ({'fail': 'read'}, 'Communication failed', True),
     ({'bad_byte': 500}, 'Data mismatch', True),
-    ({'early_eoi': 500}, 'Data mismatch', True),
-    ({'missing_eoi': True}, 'Data mismatch', True),
+    ({'early_eoi': 500}, 'File ended early', True),
+    ({'missing_eoi': True}, 'No end of file', True),
     ({'outer_error': (35, 3)}, 'Read failed: sector 3 job $03', True),
     ({'cancel_outer': 3}, 'Stopped', True),
     ({'fail': 'initialize'}, 'Communication failed', True),
@@ -277,5 +272,15 @@ for options, message, scratched in (
     _, calls, _, _, rows = run(**options)
     assert any(message in row for row in rows), (options, rows)
     assert (('command', b'S0:DIAG-PERF') in calls) == scratched, (options, calls)
+
+_, _, _, _, rows = run(bad_byte=500)
+assert any(row.startswith(' Data mismatch at $01F4 after ') for row in rows), rows
+assert any(row == ' wrote $F5 read $75' for row in rows), rows
+_, _, _, _, rows = run(fail='read')
+assert any(row.startswith(' Reading byte $0004 after ') for row in rows), rows
+_, _, _, _, rows = run(fail='write')
+assert any(row.startswith(' Writing byte $') for row in rows), rows
+_, _, _, _, rows = run(outer_error=(35, 3))
+assert any('job $03 no sync' in row for row in rows), rows
 
 print('PASS file performance IEC framing, data, cleanup and failure paths')

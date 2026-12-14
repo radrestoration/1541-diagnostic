@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
     # file overlay
     r = run("file", [("W", "fileperf_confirm"), ("Y", "fileperf_wait")], {"fp_failed": 1})
     assert r["fp_failed"] == b"\0", r
-    print("PASS 16 KB ROM: file overlay, file performance", flush=True)
+    print("PASS 16 KB ROM: file overlay, stress test", flush=True)
     # the 1571 pages are in this build too (the CIA page refuses a 1541 by its ROM)
     v.labels["screen"] = 0x400
     r = run("cia", [("6", "cia_wait")], {"screen": 400})

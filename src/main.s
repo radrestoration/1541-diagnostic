@@ -31,7 +31,7 @@
 .import fetch_track, sector_init, sector_data, sector_error
 .importzp track, sector
 .import sector_viewer, disk_scan, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
-.import disk_bam, fast_format, quick_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
+.import disk_format, disk_bam, fast_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
 .import speed_test
 .import disk_scan_1571, pl_ciatest, pl_ciatest_end
 .importzp sector_state
@@ -171,9 +171,9 @@ draw_menu:
         PRINTLN " T  Timed disk read"
         PRINTLN " D  Directory"
         PRINTLN " A  Alignment check"
-        PRINTLN " W  File performance test"
+        PRINTLN " W  Stress test (destructive)"
         PRINTLN " M  Disk BAM"
-        PRINTLN " Q/F  Quick/Slow format"
+        PRINTLN " F  Format"
         PRINTLN " L  Validate disk (destructive)"
         PRINTLN " C  Send DOS command"
         jsr vid_nl
@@ -245,11 +245,6 @@ menu_wait:
         jsr easy_load_overlay
         jsr fast_format
         jmp menu
-:       cmp #'Q'
-        bne :+
-        jsr easy_load_overlay
-        jsr quick_format
-        jmp menu
 :       cmp #'L'
         bne :+
         jsr disk_validate
@@ -259,6 +254,11 @@ menu_wait:
         jsr command_console
         jmp menu
 :       cmp #'F'
+        bne :+
+        jsr easy_load_overlay
+        jsr disk_format
+        jmp menu
+:       cmp #'Z'
         bne :+
         jsr easy_load_overlay
         jsr slow_format

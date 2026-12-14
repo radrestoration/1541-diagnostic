@@ -11,6 +11,7 @@
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
+.include "../drive/format.inc"
 .import end_passed, end_done, end_failed, end_stopped
 .import draw_screen, sel_present, cache_status, comm_fail, print_stat, print_job_media_hint, dos_result, select_drive_key
 .import select_return_wait, print_buffers_busy, buffers_ready, head_unknown_comm, print_quit_prompt, res_ok, res_fail_text
@@ -20,7 +21,7 @@
 .import drv_open15, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_run, drv_run_exec
 .import iec_listen, iec_second, iec_out_eoi, iec_unlisten, iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_eoi
-.importzp drv_addr, job_res, drv_dev, run_key
+.importzp drv_addr, job_res, drv_dev, run_key, run_wait
 .import drv_buf, drv_stat
 .import key_wait, key_get, key_any
 .importzp testkey
@@ -31,6 +32,13 @@
 .export disk_directory, directory_loop, dir_wait
 .exportzp dir_bad, dir_opened, dir_eof, dir_count, badlo, badhi
 .export disk_scan_1571
+.ifdef ROM16
+disk_format = slow_format       ; the 16 KB ROM has no room for our own format
+.export disk_format
+.else
+.export disk_format, fmt_confirm, fmt_wait
+.exportzp fmt_bad, fmt_first, fmt_stat
+.endif
 .export slow_format, format_confirm, format_sector, format_cancel_after, format_wait
 .export disk_validate, validate_confirm, validate_wait
 .export disk_performance, performance_wait
@@ -38,7 +46,7 @@
 .exportzp joberr
 .exportzp sector_state, track, sector
 .export disk_bam, bam_loop, bam_wait
-.export fast_format, quick_format, fast_confirm, fast_wait, format_command, format_command_end
+.export fast_format, fast_confirm, fast_wait, format_command, format_command_end
 .export alignment_check, alignment_wait
 .export alignment_table_next
 .export align_read_track, align_center
@@ -93,7 +101,12 @@ align_percent_value: .res 1
 align_percent_flag: .res 1
 align_percent_kind: .res 1
 align_scratch: .res 1
-fast_quick: .res 1
+fmt_bad: .res 1                 ; tracks that failed
+fmt_first: .res 1               ; the first of them, with its status and sector
+fmt_stat: .res 1
+fmt_sec: .res 1
+fmt_loaded: .res 1
+drv_src_text: .res 2
 format_job: .res 1
 
 .segment "BSS"
@@ -105,6 +118,7 @@ scan_fj: .res 1
 scan_row: .res 1
 bam_counts: .res 35
 align_params: .res 4
+fmt_params: .res 5             ; track, ID1, ID2, half-steps first, spare
 align_loaded: .res 1
 align_at: .res 1               ; track the head is on
 align_move: .res 1             ; half-steps to the next one, bit 7 = outward
@@ -441,7 +455,8 @@ sector_error:
         lda state
         cmp #4
         bne :+
-        PRINT " Disk initialization failed: "
+        PRINTLN " Disk initialization failed"
+        PRINT " DOS status: "
         jmp print_stat
 :       cmp #5
         bne :+
@@ -650,8 +665,10 @@ dir_close:
         rts
 
 dir_dos_error:
-        PRINTC C_RED, " Directory open failed: "
+        PRINTLNC C_RED, " Directory open failed"
+        PRINT " DOS status: "
         jsr print_stat
+        jsr end_failed
         jsr dir_close
         jcc dir_wait
 dir_error:
@@ -900,21 +917,10 @@ bam_wait:
 @retry: jmp disk_bam
 
 fast_format:
-        lda #0
-        beq fast_set
-quick_format:
-        lda #1
-fast_set:
-        sta fast_quick
 fast_start:
-        lda fast_quick
-        bne :+
         PAGE "DOS Format"
         PRINTLNC C_RED, " Formats the disk; erases all data"
-        jmp @named
-:       PAGE "Quick Format"
-        PRINTLNC C_RED, " Erases all files on a formatted disk"
-@named: jsr sel_present
+        jsr sel_present
         bne :+
         jsr select_return_wait
         jcs fast_start
@@ -933,12 +939,8 @@ fast_confirm:
         jsr buffers_ready
         jcs fast_failed
 fast_send:
-        lda fast_quick
-        bne :+
         DRV_CMD format_command, format_command_end
-        jmp @sent
-:       DRV_CMD format_command, format_command_end-3
-@sent:  jcs @comm
+        jcs @comm
         PRINTC C_GREY, " Formatting"     ; the wait adds dots to this line
         lda #120
         jsr drv_wait_status
@@ -954,15 +956,6 @@ fast_send:
         jsr end_done
         jmp fast_wait
 @dos_error:
-        lda fast_quick          ; a quick format needs a CBM-formatted disk:
-        beq @show               ; if it fails, format the whole disk instead
-        lda #0
-        sta fast_quick
-        jsr vid_bol
-        PRINTC C_YELL, " DOS status: "
-        jsr print_stat
-        PRINTLNC C_YELL, " Quick format failed; full format"
-        jmp fast_send
 @show:  jsr res_fail_text
         PRINTC C_RED, " DOS status: "
         jsr print_stat
@@ -976,7 +969,7 @@ fast_wait:
         jcs fast_start
 fast_exit: rts
 
-; The disk name and ID used by every format; a quick format sends the name only.
+; The disk name and ID used by every format.
 format_command: .byte "N:DIAGNOSTIC,DI"
 format_command_end:
 
@@ -1086,6 +1079,7 @@ alignment_table_next:
         sta testkey
 @up:    jsr key_any
         bne @up
+        jsr align_dots          ; the head's trip home ticks on the progress line
         jsr align_home
         jcs alignment_failed
         jsr align_msgs
@@ -1093,6 +1087,7 @@ alignment_table_next:
         jsr end_stopped
         jmp alignment_table_done
 @finished:
+        jsr align_dots
         jsr align_home
         jcs alignment_failed
         jsr align_msgs
@@ -1494,6 +1489,227 @@ dir_decimal:
 dir_tens_lo: .byte <10000, <1000, <100, <10, <1
 dir_tens_hi: .byte >10000, >1000, >100, >10, >1
 
+.ifndef ROM16
+.segment "OVERLAY"
+; Our own format: the drive code in drive/format.s writes and reads back one track
+; per run, so the progress and the reason for a failure are shown track by track.
+; Afterwards DOS makes the empty directory (N: without an ID, which keeps the ID the
+; headers carry), so the disk is an ordinary 1541 disk.
+disk_format:
+        PAGE "Format"
+        jsr sel_present
+        jeq fmt_wait
+        PRINTLNC C_RED, " Erases all data on the disk"
+        PRINTLNC C_GREY, " Writes every track and reads it back"
+        PRINTLNC C_WHITE, " Y to start"
+        jsr print_quit_prompt
+fmt_confirm:
+        jsr key_wait
+        jsr select_drive_key
+        jcs disk_format
+        cmp #'Q'
+        jeq fmt_exit
+        cmp #'Y'
+        bne fmt_confirm
+        jsr buffers_ready
+        jcs fmt_failed
+        PAGE "Format"
+        lda #35
+        sta track_limit
+        jsr scan_grid
+        jsr align_msgs
+        PRINT {" Writing and reading back. ", X_STOPS}
+        lda #0
+        sta fmt_bad
+        sta fmt_first
+        sta fmt_loaded
+        sta run_key
+        lda #'D'
+        sta fmt_params+1
+        lda #'I'
+        sta fmt_params+2
+        lda #$ff                ; first knock against the stop: that is track 1
+        sta fmt_params+3
+        lda #1
+        sta track
+fmt_track:
+        jsr scan_mark
+        jsr fmt_run
+        jcs fmt_comm
+        lda drv_buf+1
+        cmp #FMT_OK
+        bne @bad
+        lda #0
+        sta scan_tbad
+        jsr scan_cell
+        jmp @next
+@bad:   ldx fmt_first
+        bne :+
+        sta fmt_stat
+        lda drv_buf+2
+        sta fmt_sec
+        lda track
+        sta fmt_first
+        lda drv_buf+1
+:       pha
+        inc fmt_bad
+        lda track
+        jsr scan_place
+        COLOR C_RED
+        lda track
+        jsr print_pad2
+        PRINT " !!"
+        pla
+        cmp #FMT_PROTECTED      ; every track would fail the same way
+        jeq fmt_report
+        cmp #FMT_NO_SYNC        ; nothing written to track 1 can be read back:
+        bne @next               ; no disk, or the drive cannot write
+        lda track
+        cmp #1
+        jeq fmt_report
+@next:  lda #2                  ; the next track is two half-steps in
+        sta fmt_params+3
+        lda run_key
+        jne fmt_stopped
+        jsr key_get
+        jne fmt_stopped
+        inc track
+        lda track
+        cmp #36
+        bcc fmt_track
+        lda fmt_bad
+        jne fmt_report
+        jsr align_msgs
+        PRINT " Writing the directory"
+        jsr align_dots
+        lda #$c0                ; DOS loses track of the head: bump it back to track 1
+        ldx #0
+        jsr drv_job
+        jcs fmt_comm
+        DRV_CMD format_command, format_command_end-3
+        jcs fmt_comm
+        lda #120
+        jsr drv_wait_status
+        jcs fmt_comm
+        jsr cache_status
+        lda drv_stat
+        cmp #'0'
+        bne @dos
+        lda drv_stat+1
+        cmp #'0'
+        bne @dos
+        jsr align_msgs
+        jsr end_done
+        jmp fmt_wait
+@dos:   jsr align_msgs
+        PRINTC C_RED, " DOS status: "
+        jsr print_stat
+        jmp fmt_failed
+fmt_stopped:
+        jsr align_msgs
+        jsr end_stopped
+        jmp fmt_wait
+fmt_report:
+        jsr align_msgs
+        COLOR C_RED
+        lda fmt_stat
+        cmp #FMT_PROTECTED
+        beq @why
+        lda #' '
+        jsr vid_putc
+        lda fmt_bad
+        jsr vid_dec8
+        PRINTLN " bad tracks"
+        PRINT " T"
+        lda fmt_first
+        jsr vid_dec8
+        PRINT " S"
+        lda fmt_sec
+        jsr vid_dec8
+        lda #','
+        jsr vid_putc
+@why:   lda #' '
+        jsr vid_putc
+        lda fmt_stat
+        ldx #0
+:       cmp fmt_codes,x
+        beq :+
+        inx
+        cpx #4                  ; anything else reads as bad data
+        bcc :-
+:       txa
+        asl
+        tax
+        lda fmt_text,x
+        sta drv_src_text
+        lda fmt_text+1,x
+        sta drv_src_text+1
+        ldy #0
+:       lda (drv_src_text),y
+        beq @end
+        jsr vid_putc
+        iny
+        bne :-
+@end:   jsr vid_nl
+        lda fmt_stat
+        cmp #FMT_NO_SYNC
+        bne :+
+        lda fmt_first
+        cmp #1
+        bne :+
+        lda fmt_bad
+        cmp #1
+        bne :+
+        PRINTLN " No disk, or the drive cannot write"
+:       jmp fmt_failed
+fmt_comm:
+        jsr align_msgs
+        jsr comm_fail
+fmt_failed:
+        jsr end_failed
+fmt_wait:
+        jsr select_return_wait
+        jcs disk_format
+fmt_exit:
+        rts
+
+; One track: set it up, run the drive code, collect status/sector/sector count.
+fmt_run:
+        lda track
+        sta fmt_params
+        DRV_WRITE fmt_params, DRV_PARAM, 4
+        bcs @r
+        lda #4                  ; a track takes about 0.9 s, the first (knock) 3.5 s
+        ldx fmt_loaded
+        bne :+
+        lda #14
+:       sta @wait
+        RUN_SET format_payload, format_payload_end, $0300, 0, 3
+        lda @wait
+        sta run_wait
+        lda fmt_loaded
+        bne @again
+        jsr drv_run
+        bcs @r
+        inc fmt_loaded
+        rts
+@again: jsr drv_run_exec
+@r:     rts
+@wait:  .byte 0
+
+fmt_codes: .byte FMT_PROTECTED, FMT_NO_SYNC, FMT_NO_HEADER, FMT_BAD_HEADER, FMT_BAD_DATA
+fmt_text:  .word fmt_t_prot, fmt_t_sync, fmt_t_none, fmt_t_head, fmt_t_data
+fmt_t_prot: .asciiz "Write protected"
+fmt_t_sync: .asciiz "no sync"
+fmt_t_none: .asciiz "sector 0 not found"
+fmt_t_head: .asciiz "bad header"
+fmt_t_data: .asciiz "bad data"
+format_payload:
+        .incbin "../build/format.bin"
+format_payload_end:
+
+.endif
+
 .segment "OVERLAY"
 ; A full DOS format establishes sector headers and a valid empty filesystem.
 ; Then read every sector into buffer 0. Progress is
@@ -1606,7 +1822,8 @@ format_error:
         jmp format_failed
 format_dos_error:
         jsr align_msgs
-        PRINTC C_RED, " Format failed: "
+        PRINTLNC C_RED, " Format failed"
+        PRINT " DOS status: "
         jsr print_stat
         jmp format_failed
 format_comm:

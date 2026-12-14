@@ -4,6 +4,36 @@
 `## vX.Y.Z[-rcN]` section below as the GitHub release notes, so add the section
 (heading plus text) before publishing. Keep unreleased work under `## Unreleased
 
+## Unreleased
+
+### New
+
+- **F is our own format.** Drive code writes every track and reads it back, one track at
+  a time, so the page shows each track turning OK and says why one failed (no sync,
+  sector 0 not found, bad header, bad data, write protected). It continues after a bad
+  track, ends with a count and Failed, and works on a blank or foreign disk. When all
+  tracks verify, DOS writes the empty directory. No retries. About a minute in VICE.
+  35 tracks only. The 16 KB ROM does not have it (there F is still the slow format).
+
+### Changed
+
+- Stress test failures say more: the byte offset, what was written and what came back, how many
+  bytes of a sector differ, the DOS error in words for a failed job, and how long the step
+  had run. Writing and reading the 32 KB file report the byte they stopped at.
+- Format (F) stops at once on track 1 if nothing it wrote can be read back ("No disk, or
+  the drive cannot write") instead of marking all 35 tracks.
+- "Disk initialization failed", "Directory open failed" and "Format failed" put the DOS
+  status on its own line, so it no longer wraps mid-word; Directory ends with Failed.
+- A DOS status read that comes back as a lone $FF (the drive still busy) is retried instead
+  of reported as a failed initialization. Seen in VICE with a 270 RPM drive.
+- Alignment: the head's trip home ticks on the progress line, so no stray dots are left.
+
+- The file performance test is gone: the stress test is now `W` on its own, and does
+  the file write/read/scratch (32 KB) and the timed reads of tracks 1 and 35 itself.
+  It asks for confirmation as it erases the disk.
+- The slow format moved from F to Z. DOS format (K) is unchanged and still
+  not in the menu. The quick format (Q) is removed.
+
 ## v0.2.0 - 2026-12-03
 
 Second release: a consistency pass over every screen, and a new stress test. The zip holds

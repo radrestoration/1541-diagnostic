@@ -116,12 +116,11 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 | T | Timed disk read | yes | no |
 | D | Directory | yes | no |
 | A | Alignment check | yes (reference disk) | no |
-| W | File performance test | yes | **yes** |
+| W | Stress test | yes | **erases** |
 | M | Disk BAM | yes | no |
-| Q | Quick format (no ID; disk must already be formatted) | yes | **erases** |
+| F | Format: writes and reads back every track | no | **erases** |
 | L | Validate disk | yes | **changes** |
 | C | Send DOS command | yes | **possibly** |
-| F | Slow format (listed with Q as `Q/F`) | yes | **erases** |
 | 7 | 1571 mode and side | no | no |
 | 6 | 1570/1571 CIA timers (passive; `T` then runs an active test) | no | no |
 
@@ -185,15 +184,20 @@ channel 0, without sending an initialize or raw jobs. *M* shows the BAM (`.` fre
 1571 two-sided operations need the drive already in 1571 mode; `7` sends the mode and
 side commands (A-D).
 
-**Destructive tools.** *Q* is a DOS quick format (`N:name` without an ID): it clears the BAM and directory of an already formatted disk; if the disk is not CBM-formatted it falls back to a full format. *K*, not listed in the menu, is a full DOS format. Both use the fixed name `DIAGNOSTIC` (ID `DI`); **Y** confirms, **Q** exits. *F* is a slow
+**Destructive tools.** *F* is our own format. The drive code in `drive/format.s` writes
+every track (sector headers, empty data, gaps) and reads it back, one track per run, so
+the page shows each track turning OK as it goes and says why one failed (no sync, sector 0
+not found, bad header, bad data, or write protected). It carries on after a bad track,
+ends with a count and `Failed`, and stops at once on a write-protected disk. It works on a
+blank or foreign disk; when every track verifies, DOS writes the empty directory
+(`DIAGNOSTIC`, ID `DI`). There are no retries: a marginal track is reported, not hidden.
+It takes about a minute. 35 tracks only, and the 16 KB ROM does not have it (there `F` is the slow
+format). Two more formats are not in the menu: *K* is a full DOS format with the fixed name `DIAGNOSTIC` (ID `DI`), **Y** confirms and **Q** exits. *Z* is the slow
 format: DOS format, then reads every sector back, **Y** for 35 tracks
 (683 sectors) or **B** for 70 (1366, 1571). The read pass shows the error scan's track grid,
-each track turning OK as it passes; it stops on the first failure (marked `!!`). *L* is DOS validate. *W* writes a 1,024-byte file
-(`DIAG-PERF`), reads it back, verifies it and scratches it (the scratch removes every
-file with that exact name), then times DOS
-reads on tracks 1 and 35. **F** instead runs the *stress test*, which takes several
-minutes and erases the disk: a full format; a 32 KB file written, read back, compared and
-deleted; then three passes that write every sector of tracks 35, 18 (not its BAM and
+each track turning OK as it passes; it stops on the first failure (marked `!!`). *L* is DOS validate. *W* is the *stress test*, which takes several
+minutes and erases the disk: a full format; a 32 KB file (`DIAG-PERF`) written, read back, compared and
+scratched (the scratch removes every file with that exact name); DOS reads timed on tracks 1 and 35; then three passes that write every sector of tracks 35, 18 (not its BAM and
 first directory sector) and 1, read them back and compare. It stops at the first failure.
 The disk is formatted by the drive under test, so a misaligned drive can still pass: check
 alignment separately (A). *C* sends any DOS command you type (up to 32 characters; F3
@@ -238,9 +242,9 @@ success, and VICE cannot inject faults.
 | Sector viewer, error scan | yes | yes | no |
 | Directory | yes | yes | no |
 | Timed read, BAM | yes | no | no |
-| File performance | yes | write, read, scratch, outer reads | no |
-| Stress test | yes | yes | no |
-| Slow format | yes | first sector only | no |
+| Stress test (W) | yes | format, 32 KB file write/read/scratch, outer reads, track passes | no |
+| Format (F) | yes | all 35 tracks: blank, used and write-protected disks | no |
+| Slow format (Z) | yes | first sector only | no |
 | DOS format, validate, command console | yes | no | no |
 | 1570/1571 features, CIA tests | yes | no | no |
 
@@ -264,8 +268,9 @@ Not yet implemented:
 Decided but waiting:
 
 7. **UI pass** after real-hardware use: wording, key layout and workflow ordering.
-8. **DOS format (K)** is not on the main menu: either list it (`Q/K/F  Quick/DOS/Slow
-   format`) or drop it, since quick format already falls back to a full format.
+8. **DOS and slow format (K, Z)** are not on the main menu: keep or drop them
+   now that `F` is our own format. Format timing and the 2% allowance for a fast motor
+   need real drives.
 9. **Finished pages** still show *Y to start* above the result.
 
 To validate on hardware (everything marked "no" above), in this order: baseline B and R

@@ -891,7 +891,7 @@ s.m.m[lbl['testkey']] = 0x03
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
 # A drive change while confirming restarts the warning and resets geometry.
-s.m.m[lbl['testkey']] = ord('F')
+s.m.m[lbl['testkey']] = ord('Z')
 s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
 s.m.m[lbl['testkey']] = ord('9')
 s.m.step()
@@ -909,7 +909,7 @@ s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 
 def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
                 cancel_after=None, two_sided=False):
-    s.m.m[lbl['testkey']] = ord('F')
+    s.m.m[lbl['testkey']] = ord('Z')
     s.m.step()
     s.run_until(lbl['format_confirm'], limit=s.m.cycles + 5_000_000)
     if two_sided and answer == ord('Y'):
@@ -976,6 +976,138 @@ assert jobs == [(header, job) for header in expected for job in (0x80,)]
 assert any(r == ' Done' for r in s.screen()), s.screen()
 assert any(r.startswith(' 1 OK') for r in s.screen()) and any('35 OK' in r for r in s.screen()), s.screen()
 print('PASS confirmed format reads all 683 sectors')
+
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+# The F format page: one drive-code run per track, then DOS makes the directory.
+FMT_OK, FMT_PROTECTED, FMT_NO_SYNC, FMT_NO_HEADER, FMT_BAD_HEADER, FMT_BAD_DATA = range(1, 7)
+
+
+def fmt_test(results=None, allocated=0, stop_after=None, dos=b'00, OK,00,00\0', lost_at=None):
+    """Run the page with a stand-in drive. results: {track: (status, sector)}."""
+    results = results or {}
+    s.m.m[lbl['testkey']] = ord('F')
+    s.m.step()
+    s.run_until(lbl['fmt_confirm'], limit=s.m.cycles + 5_000_000)
+    s.m.m[lbl['testkey']] = ord('Y')
+    events = []
+    runs = []
+    params = None
+    end = s.m.cycles + 300_000_000
+    while True:
+        m = s.m
+        if m.pc == lbl['drv_open15']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_read'] and m.m[lbl['drv_addr']] == 0x4f:
+            m.m[lbl['drv_buf']] = allocated
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_write']:
+            src = m.m[lbl['drv_src']] | m.m[lbl['drv_src'] + 1] << 8
+            addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
+            length = m.m[lbl['drv_len']]
+            assert (addr, length) == (0x770, 4), (addr, length)
+            params = tuple(m.m[src:src + 4])
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc in (lbl['drv_run'], lbl['drv_run_exec']):
+            track = params[0]
+            runs.append((m.pc == lbl['drv_run'], params, m.m[lbl['run_wait']]))
+            if lost_at == track:
+                m.c = 1
+            else:
+                status, sector = results.get(track, (FMT_OK, 0))
+                m.m[lbl['drv_buf']:lbl['drv_buf'] + 4] = bytes((0xa5, status, sector, 21))
+                m.c = 0
+            if stop_after == track:
+                m.m[lbl['testkey']] = ord('X')
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_job']:
+            events.append(('job', m.a, m.x))
+            m.m[lbl['job_res']] = 1
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_command']:
+            src = m.x | m.y << 8
+            events.append(bytes(m.m[src:src + m.a]))
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_wait_status']:
+            events.append('status')
+            m.m[lbl['drv_stat']:lbl['drv_stat'] + len(dos)] = dos
+            m.c = 0
+            m.o_RTS('imp', None)
+        else:
+            m.step()
+        if m.pc in (lbl['fmt_wait'], lbl['menu_wait']):
+            return runs, events
+        if m.cycles > end:
+            raise Halt('F format did not finish, pc=%04X' % m.pc)
+
+
+runs, events = fmt_test()
+assert [r[1][0] for r in runs] == list(range(1, 36)), runs
+assert runs[0][0] and not any(r[0] for r in runs[1:]), 'the drive code is loaded once'
+assert [r[1][1:3] for r in runs] == [(ord('D'), ord('I'))] * 35, runs
+assert runs[0][1][3] == 0xff and all(r[1][3] == 2 for r in runs[1:]), runs   # knock, then in
+assert runs[0][2] > runs[1][2] > 0, runs
+assert events == [('job', 0xc0, 0), b'N:DIAGNOSTIC', 'status'], events
+assert any(r == ' Done' for r in s.screen()) and sum(' OK' in r for r in s.screen()) >= 17, s.screen()
+print('PASS F format: 35 tracks one by one, knock first, then the directory')
+
+for results, text in (
+    ({12: (FMT_BAD_DATA, 5), 20: (FMT_NO_SYNC, 0)}, (' 2 bad tracks', ' T12 S5, bad data')),
+    ({35: (FMT_NO_HEADER, 0)}, (' 1 bad tracks', ' T35 S0, sector 0 not found')),
+    ({3: (FMT_BAD_HEADER, 9)}, (' 1 bad tracks', ' T3 S9, bad header')),
+):
+    s.m.m[lbl['testkey']] = ord('Q')
+    s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+    runs, events = fmt_test(results)
+    assert len(runs) == 35 and events == [], (events, len(runs))      # no directory on a bad disk
+    rows = s.screen()
+    assert all(t in rows for t in text) and ' Failed' in rows, rows
+    assert any('12 !!' in r for r in rows) or any('35 !!' in r for r in rows) or any(' 3 !!' in r for r in rows), rows
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test({7: (FMT_PROTECTED, 0)})
+assert len(runs) == 7 and events == [], len(runs)                     # stops: every track would fail
+assert ' Write protected' in s.screen() and ' Failed' in s.screen(), s.screen()
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test({1: (FMT_NO_SYNC, 0)})
+assert len(runs) == 1 and events == [], len(runs)                     # nothing written is readable
+assert ' No disk, or the drive cannot write' in s.screen() and ' Failed' in s.screen(), s.screen()
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test({2: (FMT_NO_SYNC, 0)})
+assert len(runs) == 35 and ' No disk' not in ''.join(s.screen()), len(runs)
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test(stop_after=9)
+assert len(runs) == 9 and events == [] and ' Stopped' in s.screen(), s.screen()
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test(dos=b'73,CBM DOS V2.6 1541,00,00\0')
+assert any('DOS status: 73' in r for r in s.screen()) and ' Failed' in s.screen(), s.screen()
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test(lost_at=4)
+assert len(runs) == 4 and any('Communication failed' in r for r in s.screen()), s.screen()
+
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+runs, events = fmt_test(allocated=1)
+assert not runs and any('buffers in use' in r for r in s.screen()), s.screen()
+s.m.m[lbl['testkey']] = ord('Q')
+s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
+print('PASS F format: failures listed per track, write protect, stop, DOS and bus errors')
 
 s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
@@ -1556,19 +1688,6 @@ if True:  # the remaining checks cover the overlay-based screens
     assert any('Disk name DIAGNOSTIC' in row for row in s.screen())
     fast_key(ord('Q'), 'menu_wait')
 
-    calls = fast_go(ord('Q'))
-    assert ('command', 8, b'N:DIAGNOSTIC') in calls, calls
-    assert any('Quick Format' in row for row in s.screen())
-    assert any('Erases all files on a formatted disk' in row for row in s.screen())
-    fast_key(ord('Q'), 'menu_wait')
-
-    calls = fast_go(ord('Q'), status=b'74, DRIVE NOT READY,00,00\0')
-    assert [c for c in calls if c[0] == 'command'] == [
-        ('command', 8, b'N:DIAGNOSTIC'), ('command', 8, b'N:DIAGNOSTIC,DI')], calls
-    assert any('Quick format failed; full format' in row for row in s.screen()), s.screen()
-    assert any('DOS status: 74,' in row for row in s.screen()), s.screen()
-    fast_key(ord('Q'), 'menu_wait')
-
     calls = fast_go(ord('K'), answer=ord('Q'))
     assert not calls, calls
 
@@ -1596,7 +1715,7 @@ if True:  # the remaining checks cover the overlay-based screens
     s.m.step()
     run_disk_tool({lbl['fast_wait']})
     fast_key(ord('Q'), 'menu_wait')
-    print('PASS DOS and quick format: fixed name, confirmation, drive changes and failures')
+    print('PASS DOS format: fixed name, confirmation, drive changes and failures')
 
     def align_start(**options):
         """Open the alignment check and stop it after the first track."""
@@ -1696,11 +1815,7 @@ if True:  # the remaining checks cover the overlay-based screens
 
     s.m.m[lbl['testkey']] = ord('W')
     s.run_until(lbl['fileperf_confirm'], limit=s.m.cycles + 5_000_000)
-    assert any('File Performance Test' in r for r in s.screen()), s.screen()
-    assert any('same-named files go too' in r for r in s.screen()), s.screen()
-    s.m.m[lbl['testkey']] = ord('F')
-    s.m.step()
-    s.run_until(lbl['fileperf_format_confirm'], limit=s.m.cycles + 5_000_000)
+    assert any('Stress Test' in r for r in s.screen()), s.screen()
     assert any('All data on this disk will be lost' in r for r in s.screen()), s.screen()
     s.m.m[lbl['testkey']] = ord('9')
     s.m.step()
@@ -1718,4 +1833,4 @@ if True:  # the remaining checks cover the overlay-based screens
     assert calls[0] == ('open', 8)
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-    print('PASS file-performance menu dispatch and overlay reload')
+    print('PASS stress-test menu dispatch and overlay reload')

@@ -1,9 +1,7 @@
-; fileperf.s -- file-level performance test (overlay).
-; Writes a 1,024-byte file over IEC, reads it back and verifies it, scratches
-; it, then times DOS reads on the outer tracks. Never replaces an existing file.
-; The stress test (after F) formats, does the same with a 32 KB file, then writes
-; tracks 35, 18 and 1, reads them back and compares, several times. The first
-; failure ends it.
+; fileperf.s -- the stress test (overlay).
+; Formats the disk, writes a 32 KB file over IEC, reads it back and verifies it,
+; scratches it, times DOS reads on tracks 1 and 35, then writes tracks 35, 18 and 1,
+; reads them back and compares, several times. The first failure ends it.
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
@@ -23,7 +21,7 @@
 .import drv_stat
 .import drv_command
 .import page_title
-.export file_performance, fileperf_confirm, fileperf_format_confirm, fileperf_wait, fp_outer, fp_stress
+.export file_performance, fileperf_confirm, fileperf_wait, fp_outer, fp_stress, fp_exit
 .exportzp fp_failed, fp_owned, fp_channel, fp_page, fp_index, fp_pass
 
 
@@ -34,7 +32,6 @@ fp_channel: .res 1
 fp_owned: .res 1
 fp_failed: .res 1
 fp_value: .res 1
-fp_format: .res 1
 fp_close_tries: .res 1
 fp_last: .res 1                 ; last 256-byte page of the file
 fp_pass: .res 1
@@ -44,21 +41,18 @@ STRESS_PASSES = 3
 
 .segment "FILEOVERLAY"
 file_performance:
-        lda #0
-        sta fp_format
-        PAGE "File Performance Test"
-        PRINTLNC C_RED, " Writes and deletes DIAG-PERF"
-        PRINTLNC C_GREY, " (1024 bytes; same-named files go too)"
-        PRINTLN " Also times DOS reads on tracks 1, 35"
-        PRINTLN " Do not remove the disk while it runs"
-        PRINTLNC C_WHITE, " Y to start    F for stress test"
+        PAGE "Stress Test"
+        PRINTLNC C_RED, " All data on this disk will be lost"
+        PRINTLNC C_GREY, " Formats, writes and checks a 32 KB"
+        PRINTLN " file, times reads on tracks 1, 35,"
+        PRINTLN " then writes and checks tracks 35, 18, 1"
+        PRINTLN " Takes several minutes"
+        PRINTLNC C_WHITE, " Y to start"
         jsr print_quit_prompt
 fileperf_confirm:
         jsr key_wait
         jsr select_drive_key
         jcs file_performance
-        cmp #'F'
-        jeq fp_format_prompt
         cmp #'Q'
         jeq fp_exit
         cmp #'Y'
@@ -66,26 +60,14 @@ fileperf_confirm:
 fileperf_confirm_start:
         jsr sel_present
         jeq file_performance
-        lda fp_format           ; one line per step, result at the right
-        beq :+
-        PAGE "Stress Test"
-        jmp @titled
-:       PAGE "File Performance Test"
-@titled:
-        lda fp_format
-        bne :+
-        PRINTLNC C_GREY, {" Times in mm:ss.t. ", X_STOPS, " reads"}
-        jmp @head
-:       PRINTLNC C_GREY, {" Times in mm:ss.t. ", X_STOPS, " passes"}
-@head:
+        PAGE "Stress Test"      ; one line per step, result at the right
+        PRINTLNC C_GREY, {" Times in mm:ss.t. ", X_STOPS}
         lda #0
         sta fp_channel
         sta fp_owned
         sta fp_failed
         jsr buffers_ready
         jcs fp_failure
-        lda fp_format
-        beq @no_format
         PRINTC C_GREY, " Format disk"
         DRV_CMD fp_format_cmd, fp_format_cmd_end
         jcs fp_format_error
@@ -99,17 +81,10 @@ fileperf_confirm_start:
         jmp fp_failure
 @formatted:
         jsr res_ok
-@no_format:
-        lda fp_format
-        bne :+
-        lda #3
-        sta fp_last
-        PRINTC C_GREY, " Write 1 KB"
-        jmp @sized
-:       lda #127
+        lda #127
         sta fp_last
         PRINTC C_GREY, " Write 32 KB"
-@sized: jsr tod_reset
+        jsr tod_reset
         lda #1
         sta fp_channel
         lda #$F1
@@ -145,16 +120,16 @@ fileperf_confirm_start:
         beq @last
 @normal:
         jsr iec_out
-        jcs fp_fail
+        jcs fp_wfail
         inc fp_index
         bne @write
         inc fp_page
         jsr fp_dot
         jmp @write
 @last:  jsr iec_out_eoi
-        jcs fp_fail
+        jcs fp_wfail
         jsr iec_unlisten
-        jcs fp_fail
+        jcs fp_wfail
         jsr fp_status
         jcs fp_uncertain
         jsr fp_status_ok
@@ -188,12 +163,12 @@ fileperf_confirm_start:
         sta fp_page
         sta fp_index
 @read:  jsr iec_in
-        jcs fp_fail
+        jcs fp_rfail
         sta fp_value
         lda fp_index
         eor fp_page
         cmp fp_value
-        jne fp_mismatch
+        jne fp_data_mismatch
         lda fp_page
         cmp fp_last
         bne @not_last
@@ -202,7 +177,7 @@ fileperf_confirm_start:
         beq @last_read
 @not_last:
         bit iec_eoi
-        jmi fp_mismatch
+        jmi fp_early_eoi
         inc fp_index
         bne @read
         inc fp_page
@@ -210,9 +185,9 @@ fileperf_confirm_start:
         jmp @read
 @last_read:
         bit iec_eoi
-        jpl fp_mismatch
+        jpl fp_no_eoi
         jsr iec_untalk
-        jcs fp_fail
+        jcs fp_rfail
         jsr fp_close
         jcs fp_uncertain
         jsr fp_status
@@ -226,10 +201,52 @@ fp_write_status:
 fp_read_status:
         jsr fp_report_status
         jmp fp_fail_cleanup
-fp_mismatch:
+; The file read-back found something wrong at byte fp_page:fp_index.
+fp_data_mismatch:
         jsr fp_mark
-        PRINTLNC C_RED, " Data mismatch or incorrect file length"
+        PRINTC C_RED, " Data mismatch at $"
+        jsr fp_pos_time
+        PRINT " wrote $"
+        lda fp_index
+        eor fp_page
+        jsr vid_hex
+        PRINT " read $"
+        lda fp_value
+        jsr vid_hex
+        jsr vid_nl
         jmp fp_fail_cleanup
+fp_early_eoi:
+        jsr fp_mark
+        PRINTC C_RED, " File ended early at $"
+        jsr fp_pos_time
+        jmp fp_fail_cleanup
+fp_no_eoi:
+        jsr fp_mark
+        PRINTC C_RED, " No end of file at $"
+        jsr fp_pos_time
+        jmp fp_fail_cleanup
+fp_wfail:
+        jsr iec_abort
+        jsr fp_mark
+        jsr comm_fail
+        PRINT " Writing byte $"
+        jsr fp_pos_time
+        jmp fp_fail_cleanup
+fp_rfail:
+        jsr iec_abort
+        jsr fp_mark
+        jsr comm_fail
+        PRINT " Reading byte $"
+        jsr fp_pos_time
+        jmp fp_fail_cleanup
+; The byte offset in hex, and the time this step ran for.
+fp_pos_time:
+        lda fp_page
+        jsr vid_hex
+        lda fp_index
+        jsr vid_hex
+        PRINT " after "
+        jmp print_tod
 fp_fail:
         jsr iec_abort
         jsr fp_mark
@@ -347,8 +364,6 @@ fp_outer:
         jsr comm_fail
         jmp fp_failure
 :
-        lda fp_format
-        jne fp_stress
         lda #1
         sta track
 @track:
@@ -370,7 +385,9 @@ fp_outer:
         PRINT " job $"
         lda job_res
         jsr vid_hex
+        jsr fp_job_name
         jsr vid_nl
+        jsr print_tod_line
         jmp fp_failure
 @success:
         inc sector
@@ -385,7 +402,7 @@ fp_outer:
         jsr fp_time
         lda track
         cmp #35
-        beq fp_passed
+        jeq fp_stress
         lda #35
         sta track
         jmp @track
@@ -508,16 +525,91 @@ fp_tracks:
         PRINT " job $"
         lda job_res
         jsr vid_hex
+        jsr fp_job_name
         jsr vid_nl
+        jsr print_tod_line
         jsr end_failed
         sec
         rts
 @differs:
+        stx fp_index            ; first differing byte, what was written and what came back
+        sta fp_page
+        lda sector_data,x
+        sta fp_last
+        lda #0
+        sta fp_close_tries      ; how many bytes of this sector differ
+        tax
+:       txa
+        eor sector
+        eor track
+        cmp sector_data,x
+        beq :+
+        inc fp_close_tries
+:       inx
+        bne :--
         jsr fp_where
         PRINTLN " data differs"
+        PRINT " Byte $"
+        lda fp_index
+        jsr vid_hex
+        PRINT " wrote $"
+        lda fp_page
+        jsr vid_hex
+        PRINT " read $"
+        lda fp_last
+        jsr vid_hex
+        jsr vid_nl
+        PRINT " Bytes differing: "
+        lda fp_close_tries
+        bne :+
+        PRINT "256"             ; all of them
+        jmp :++
+:       jsr vid_dec8
+:       jsr vid_nl
+        jsr print_tod_line
         jsr end_failed
         sec
         rts
+; " Failed after mm:ss.t" for this stage.
+print_tod_line:
+        PRINT " After "
+        jmp print_tod
+; The DOS error behind job_res, in words.
+fp_job_name:
+        lda job_res
+        sta fp_value
+        ldx #0
+@find:  lda job_codes,x
+        beq @none
+        cmp fp_value
+        beq @found
+        inx
+        bne @find
+@found: lda job_text_lo,x
+        sta drv_src
+        lda job_text_hi,x
+        sta drv_src+1
+        lda #' '
+        jsr vid_putc
+        ldy #0
+:       lda (drv_src),y
+        beq @none
+        jsr vid_putc
+        iny
+        bne :-
+@none:  rts
+job_codes: .byte 2, 3, 4, 5, 7, 8, 9, 11, 15, 0
+job_text_lo: .byte <jt_2, <jt_3, <jt_4, <jt_5, <jt_7, <jt_8, <jt_9, <jt_11, <jt_15
+job_text_hi: .byte >jt_2, >jt_3, >jt_4, >jt_5, >jt_7, >jt_8, >jt_9, >jt_11, >jt_15
+jt_2:  .asciiz "header not found"
+jt_3:  .asciiz "no sync"
+jt_4:  .asciiz "data block not found"
+jt_5:  .asciiz "data checksum"
+jt_7:  .asciiz "verify error"
+jt_8:  .asciiz "write protect"
+jt_9:  .asciiz "header checksum"
+jt_11: .asciiz "disk ID mismatch"
+jt_15: .asciiz "drive not ready"
 fp_where:
         jsr fp_mark
         PRINTC C_RED, " Track "
@@ -531,26 +623,6 @@ fp_where:
 ; Track 18 starts at sector 2, so the BAM and directory survive.
 stress_tracks: .byte 35, 18, 1
 stress_first:  .byte 0, 2, 0
-
-fp_format_prompt:
-        PAGE "Stress Test"
-        PRINTLNC C_RED, " All data on this disk will be lost"
-        PRINTLNC C_GREY, " Formats, writes and checks a 32 KB"
-        PRINTLN " file, then tracks 35, 18 and 1"
-        PRINTLN " Takes several minutes"
-        PRINTLNC C_WHITE, " Y to start"
-        jsr print_quit_prompt
-fileperf_format_confirm:
-        jsr key_wait
-        jsr select_drive_key
-        jcs file_performance
-        cmp #'Q'
-        jeq fp_exit
-        cmp #'Y'
-        bne fileperf_format_confirm
-        lda #1
-        sta fp_format
-        jmp fileperf_confirm_start
 
 ; A = OPEN secondary; X = 0 write, 1 read.
 fp_open:
