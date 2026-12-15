@@ -1,0 +1,7 @@
+# 1541 Diagnostic (C64 cartridge): start from the cartridge, let it find
+# the drive and check the main menu.  The tests themselves are picked
+# with keys, which vice_check doesn't press, so the check stops at the menu.
+cart 1541-diagnostic.crt
+until menu_wait build/diag.lbl
+frames 100
+shot menu
