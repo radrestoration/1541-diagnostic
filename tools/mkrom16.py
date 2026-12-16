@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Build the 16 KB ROM image: pack the program (lzpack.py) behind the boot stub.
+"""Build the 16 KB ROM image: pack the program (rad-tools pack/lzrep.py) behind the boot stub.
 
 Output: 8 KB for $A000-$BFFF followed by 8 KB for $E000-$FFFF, plus the two halves
 as separate files (name-a000.bin, name-e000.bin)."""
-import sys
+import os, sys
 
-from lzpack import pack
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import radtools                     # rad-tools: pack/lzrep.py, the packer (src/rom/unpack.inc unpacks it)
+from lzrep import pack
 
 if len(sys.argv) != 9:
     raise SystemExit("usage: mkrom16.py boot.bin app.bin map overlay file speed ramtests.bin... out")

@@ -311,5 +311,5 @@ instead of from a cartridge. It has the same features as the EasyFlash cartridge
 
 The release zip includes all three. Both halves are needed. The C64 starts straight into the diagnostic; BASIC and the KERNAL
 are not available while it is installed. Tested in VICE only (`make rom16-test`), not on
-hardware. The program is packed with our own format (`tools/lzpack.py`, unpacked by
+hardware. The program is packed with our own format (rad-tools `pack/lzrep.py`, unpacked by
 `src/rom/unpack.inc`); no extra tools are needed.

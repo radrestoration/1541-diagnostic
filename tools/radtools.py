@@ -25,3 +25,4 @@ def path(*parts): return os.path.join(RAD, *parts)
 def use(*dirs):
     for d in dirs:
         if path(d) not in sys.path: sys.path.insert(0, path(d))
+use('pack')
