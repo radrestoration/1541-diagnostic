@@ -157,7 +157,14 @@ is why every tool checks the allocation byte `$024F` first (`sector_check_buffer
 If buffers 0-3 are marked, it sends CLOSE 15 (`drv_close_all`: DOS closes every channel),
 reopens 15, reads the channel table `$022B` (secondary addresses 0-14, `$FF` = not open),
 and if nothing is open clears what is still marked in `$024F`: those are buffers DOS
-kept with no owner. Only a channel that stays open is refused. The cartridge is the only
+kept with no owner. Only a channel that stays open is refused.
+The parameter and result block (`$0770-$07FF`) and the speed test's events lie in the BAM
+buffer, so after every payload `drv_run` sets `$1C` (DOS's "disk changed" flag, which the
+write-protect sensor sets on a disk swap): DOS reads the BAM again before it next uses
+it, instead of writing the payload's bytes back to the disk on a scratch or validate.
+Motor timing in the 1541 ROM (901229-05): motor on sets `$48` = 60 controller interrupts
+(timer `$3A00`, about 14.8 ms each), about 0.9 s before jobs run whatever the speed; motor
+off about 3.8 s (255 interrupts) after the last job. Raw jobs try once; DOS reads retry. The cartridge is the only
 controller on the bus, so any open file is one of its own failed runs (or a program used
 before a C64 reset); the user has no other way to close it.
 

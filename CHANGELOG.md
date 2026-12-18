@@ -21,6 +21,10 @@
   keeps a buffer after writing a file and after a command that fails, so after a stress test
   (or a failed DOS command) every tool refused. The check now closes every drive channel, as
   CLOSE 15 does, and frees buffers no channel owns; it refuses only if a file stays open.
+- After a payload runs, DOS is told the disk changed (`$1C`), so it reads the BAM again.
+  The payloads' parameter and result block lies in DOS's BAM buffer: in VICE, the baseline
+  then a scratch from the DOS command console (`S:*`) wrote that block to the disk as its
+  BAM (71, DIR ERROR, the disk ID gone, 940 blocks free).
 - Directory: a close that fails is tried again on the way out, on the drive the directory
   was opened on, instead of being forgotten with the channel still open.
 - `make test` works from a clean tree (the payload binaries the tests read were deleted as

@@ -201,6 +201,23 @@ def main():
         assert digest(image) == original
         print("PASS buffer DOS kept after a failed command is freed; viewer runs", flush=True)
 
+        # The payloads' parameter and result block lies in DOS's BAM buffer: after the
+        # baseline, a scratch must not write that back as the disk's BAM.
+        scratch_image = tmp / "scratch.d64"
+        scratch_image.write_bytes(image.read_bytes())
+        result = execute(tmp, "bam", [("D", "dir_wait"), ("Q", "menu_wait"),
+                                      ("B", "bl_wait"), ("Q", "menu_wait")] +
+                         command("S:*"), {"nfail": 1, "drv_stat": 40}, scratch_image,
+                         timeout=300)
+        assert result["nfail"] == b"\0", result
+        assert result["drv_stat"].startswith(b"01, FILES SCRATCHED,01"), result
+        listing = subprocess.run(["c1541", "-attach", str(scratch_image), "-list"],
+                                 check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert '"diagtest' in listing.lower() and " id 2a" in listing.lower(), listing
+        assert "664 blocks free" in listing.lower(), listing
+        print("PASS baseline then scratch: DOS rereads the BAM; name, ID and free count intact",
+              flush=True)
+
         result = execute(tmp, "no-disk", [("E", "scan_wait")],
                          {"sector_state": 1, "drv_stat": 40}, None)
         assert result["sector_state"] == b"\4", result

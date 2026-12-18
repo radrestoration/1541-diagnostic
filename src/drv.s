@@ -468,6 +468,18 @@ drv_run_fail:
 drv_run_got:   lda drv_buf
         cmp #$A5
         bne drv_run_fail
+        ; The parameter and result block ($0770-$07FF), and the speed test's
+        ; events, lie in DOS's BAM buffer ($0700), so the BAM DOS holds in memory
+        ; is no longer the disk's: a later DOS command that writes the BAM (a
+        ; scratch, say) would write that back. Flag a disk change ($1C, as the
+        ; write-protect sensor does when a disk is swapped) so DOS reads the BAM
+        ; again before it next uses it. drv_buf is left alone.
+        lda #$1C
+        sta drv_addr
+        lda #0
+        sta drv_addr+1
+        lda #1
+        jsr drv_poke            ; a drive that stops answering now shows up next time
         clc
         rts
 
