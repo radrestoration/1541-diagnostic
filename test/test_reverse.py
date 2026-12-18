@@ -66,21 +66,24 @@ def run(allocated=0, seek_result=1, home_result=1, failure=None):
     m.push(0xff)
     calls = []
     while m.pc not in (0x2000, labels['reverse_done']):
-        if m.pc == labels['drv_open15']:
+        if m.pc == labels['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == labels['drv_open15']:
             calls.append(('open',))
             m.c = int(failure == 'open')
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_read']:
             addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
-            if addr == 0x24f:
-                assert m.a == 1
+            if addr in (0x24f, 0x22b):
+                assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
                 calls.append(('allocation',))
                 m.m[labels['drv_buf']] = allocated
             else:
                 assert (addr, m.a) == (0x770, 16)
                 calls.append(('save-parameters',))
                 m.m[labels['drv_buf']:labels['drv_buf'] + 16] = bytes(range(16))
-            m.c = int(failure == ('read' if addr == 0x24f else 'save'))
+            m.c = int(failure == ('read' if addr in (0x24f, 0x22b) else 'save'))
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_write']:
             addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
@@ -113,7 +116,7 @@ calls, rows = run()
 assert calls == prefix + [('save-parameters',), ('run', 0x300, 4, payload),
                           ('write', 0x770, bytes(range(16))), ('job', 0xc0, 4)]
 assert rows[0].startswith(' Reverse knock: moving head') and rows[1] == ' Done', rows
-assert run(allocated=1)[0] == prefix[:2]
+assert run(allocated=1)[0] == prefix[:2] + [('open',), ('allocation',)]
 calls, rows = run(seek_result=3)
 assert calls == prefix and any('seek failed: job $03' in row for row in rows)
 assert any('Check for a readable disk' in row for row in rows)

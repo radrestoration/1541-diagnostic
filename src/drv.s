@@ -5,10 +5,10 @@
 .import iec_delay_ms, ui_tick, key_any
 .import iec_listen, iec_second, iec_out, iec_out_eoi, iec_unlisten
 .import iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
-.importzp iec_eoi
+.importzp iec_eoi, iec_err
 
 .export drv_open15, drv_probe, drv_write, drv_exec, drv_read, drv_status, drv_init_disk
-.export drv_command, drv_wait_status
+.export drv_command, drv_wait_status, drv_close_all
 .export drv_run, drv_run_exec, drv_poke, drv_job
 .export drv_run_set, drv_write_set, drv_seek
 .exportzp drv_dev, drv_src, drv_addr, drv_len
@@ -68,6 +68,37 @@ drv_open15:
         jsr iec_second
         bcs @e
         jmp iec_unlisten
+@e:     jsr iec_abort
+        sec
+        rts
+
+; CLOSE the command channel (secondary address $EF), as CLOSE 15 does: DOS then
+; closes every channel of the drive and frees their buffers. The drive does the
+; closing while it still holds the bus (a file being written gets its last block,
+; directory entry and BAM written first), so the UNLISTEN may be refused for a
+; while: try it for up to ~10 s. Reopen the command channel afterwards.
+drv_close_all:
+        lda drv_dev
+        jsr iec_listen
+        bcs @e
+        lda #$EF
+        jsr iec_second
+        bcs @e
+        lda #40
+        sta retry
+@unl:   jsr iec_unlisten
+        bcc @ok
+        lda iec_err
+        cmp #2                  ; E_RDY: still busy closing
+        bne @e
+        jsr iec_abort
+        dec retry
+        beq @e
+        ldx #250
+        jsr iec_delay_ms
+        jsr ui_tick
+        jmp @unl
+@ok:    rts
 @e:     jsr iec_abort
         sec
         rts

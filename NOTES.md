@@ -85,8 +85,11 @@ memory); re-render after UI changes.
   just looks like a protected disk (`26, WRITE PROTECT ON`). The only direct evidence is
   the baseline "Sensors" line (`WP high/low`, VIA2 PB4); a possible aid is comparing it
   with a protected and an unprotected disk. Nothing implemented.
-- "Drive buffers in use" from Validate, seen once on real hardware, perhaps after an
-  interrupted alignment or speed test (not reproduced; left for now).
+- "Drive buffers in use" from Validate, seen once on real hardware. Reproduced in VICE
+  (2026-12-18): DOS 2.6 does not give back a buffer after writing a file, nor after a
+  command that ends in an error (a failed `C:` copy did it), with no channel left using
+  it. After a passing stress test every guarded tool refused until the drive was reset
+  (`I` does not clear it; `UJ` does). Fixed in `sector_check_buffers` (see below).
 - Code size: the ROM data is about 30 KB (resident about 12.5 KB, overlays about 14 KB,
   text about 7.8 KB of that). Clean-up 2026-11-30 (uncommitted) saved about 1.5 KB (resident
   482 bytes, main overlay 592, file overlay 393, speed overlay 58): helpers and macros listed
@@ -151,6 +154,12 @@ drive's ATN interrupt would otherwise reset its stack, so the C64 must not talk 
 drive while one runs; it waits the known run time and then retries its read until the
 drive answers. Drive RAM `$0300-$07FF` is free only while no DOS file is open, which
 is why every tool checks the allocation byte `$024F` first (`sector_check_buffers`).
+If buffers 0-3 are marked, it sends CLOSE 15 (`drv_close_all`: DOS closes every channel),
+reopens 15, reads the channel table `$022B` (secondary addresses 0-14, `$FF` = not open),
+and if nothing is open clears what is still marked in `$024F`: those are buffers DOS
+kept with no owner. Only a channel that stays open is refused. The cartridge is the only
+controller on the bus, so any open file is one of its own failed runs (or a program used
+before a C64 reset); the user has no other way to close it.
 
 **Payload inventory.** `romcrc` (CRC-16 of 2 KB ROM blocks), `ramtest` (linked twice, at
 `$0300` and `$0500`, so each copy tests the pages the other occupies), `viatest`, `led`,

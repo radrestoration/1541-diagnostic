@@ -71,19 +71,22 @@ def run(ops, failure=None, allocated=0, seek_result=1, home_result=1):
         m.push(0x1f)
         m.push(0xff)
         while m.pc != 0x2000:
-            if m.pc == labels['drv_open15']:
+            if m.pc == labels['drv_close_all']:
+                m.c = 0
+                m.o_RTS('imp', None)
+            elif m.pc == labels['drv_open15']:
                 calls.append(('open',))
                 m.c = int(failure == 'open')
                 m.o_RTS('imp', None)
             elif m.pc == labels['drv_read']:
                 addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
                 calls.append(('read', addr, m.a))
-                if addr == 0x24f:
+                if addr in (0x24f, 0x22b):
                     m.m[labels['drv_buf']] = allocated
                 else:
                     assert (addr, m.a) == (0x770, 16)
                     m.m[labels['drv_buf']:labels['drv_buf'] + 16] = drive[addr:addr + 16]
-                m.c = int(failure == ('allocation' if addr == 0x24f else 'save'))
+                m.c = int(failure == ('allocation' if addr in (0x24f, 0x22b) else 'save'))
                 m.o_RTS('imp', None)
             elif m.pc == labels['drv_write']:
                 addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8

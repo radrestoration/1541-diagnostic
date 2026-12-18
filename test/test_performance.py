@@ -27,7 +27,10 @@ def screen(m):
 
 
 def run(present=True, allocated=0, status=b'00, OK,00,00\0',
-        fail_job=None, comm_job=None, cancel_after=None):
+        fail_job=None, comm_job=None, cancel_after=None, drive=None):
+    # drive: simulated DOS memory for the buffer check, {0x24f: map, 0x22b: channels
+    # of secondary addresses 0-14, 'closes': whether CLOSE 15 frees an open file}
+
     m = Machine()
     m.m[0x8000:0x8000 + len(rom)] = rom
     m.call(labels['vid_init'])
@@ -48,7 +51,20 @@ def run(present=True, allocated=0, status=b'00, OK,00,00\0',
     m.read_hook = clock
     end = m.cycles + 5_000_000
     while m.pc != labels['performance_wait']:
-        if m.pc == labels['drv_open15']:
+        if m.pc == labels['drv_close_all']:
+            calls.append('close-all')
+            if drive is not None and drive['closes']:
+                drive[0x22b] = bytes([0xff] * 15)
+                drive[0x24f] = drive[0x24f] & ~0x07   # the file's buffers come back
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == labels['drv_poke']:
+            addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
+            calls.append(('poke', addr, m.a))
+            drive[addr] = m.a
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == labels['drv_open15']:
             calls.append('open')
             m.c = 0
             m.o_RTS('imp', None)
@@ -59,9 +75,14 @@ def run(present=True, allocated=0, status=b'00, OK,00,00\0',
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_read']:
             addr = m.m[labels['drv_addr']] | m.m[labels['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             calls.append('allocation')
-            m.m[labels['drv_buf']] = allocated
+            if drive is None:
+                m.m[labels['drv_buf']] = allocated
+            elif addr == 0x24f:
+                m.m[labels['drv_buf']] = drive[0x24f]
+            else:
+                m.m[labels['drv_buf']:labels['drv_buf'] + 15] = drive[0x22b]
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == labels['drv_write']:
@@ -122,9 +143,25 @@ assert any('Sectors read: 2' in row for row in rows), rows
 _, jobs, _, rows = run(cancel_after=3)
 assert len(jobs) == 3 and any(row == ' Stopped' for row in rows), rows
 assert any('Sectors read: 3' in row for row in rows), rows
+# A buffer DOS kept after a file write or a failed command, with no channel open:
+# CLOSE 15, nothing left open, so the map is put right and the test goes ahead.
+m, jobs, calls, rows = run(drive={0x24f: 0xf8, 0x22b: bytes([0xff] * 15), 'closes': True})
+assert calls == ['open', 'allocation', 'close-all', 'open', 'allocation', 'allocation',
+                 ('poke', 0x24f, 0xf0), 'allocation', 'initialize'], calls
+assert len(jobs) == 19 and any('Sectors read: 19' in row for row in rows), rows
+# A file left open by a failed run: CLOSE 15 closes it and gives its buffers back.
+m, jobs, calls, rows = run(drive={0x24f: 0xe3, 0x22b: bytes([0x02] + [0xff] * 14), 'closes': True})
+assert calls == ['open', 'allocation', 'close-all', 'open', 'allocation', 'allocation',
+                 'initialize'], calls
+assert len(jobs) == 19, jobs
+# A channel that stays open is refused, and the map is left alone.
+m, jobs, calls, rows = run(drive={0x24f: 0xe3, 0x22b: bytes([0x02] + [0xff] * 14), 'closes': False})
+assert calls == ['open', 'allocation', 'close-all', 'open', 'allocation'] and not jobs, calls
+assert any('buffers in use' in row for row in rows), rows
+print('PASS buffer check closes leftover files and frees buffers DOS kept')
 for options, expected, calls in (
     ({'present': False}, 'No drive at selected unit', []),
-    ({'allocated': 1}, 'Drive buffers in use', ['open', 'allocation']),
+    ({'allocated': 1}, 'Drive buffers in use', ['open', 'allocation', 'close-all', 'open', 'allocation']),
     ({'status': b'74, DRIVE NOT READY,00,00\0'}, 'Disk initialization failed',
      ['open', 'allocation', 'initialize']),
 ):

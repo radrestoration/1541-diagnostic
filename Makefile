@@ -68,6 +68,10 @@ build/ramtest_b.bin: drive/ramtest.s inc/drive.inc drive/drv0500.cfg
 	$(CA65) -o build/ramtest_b.o drive/ramtest.s
 	$(LD65) -C drive/drv0500.cfg -o $@ build/ramtest_b.o
 
+# Keep the payload binaries: the host tests read them back (make would otherwise
+# delete them as intermediate files once the objects are built).
+.SECONDARY: $(PAYLOADS:%=build/%.bin)
+
 build/%.o: src/%.s inc/hw.inc inc/drive.inc src/refs.inc $(PAYLOADS:%=build/%.bin)
 	$(CA65) -I . -o $@ $<
 

@@ -172,6 +172,35 @@ def main():
         assert digest(image) == original
         print("PASS directory: completed and closed; disk image unchanged", flush=True)
 
+        # The drive on unit 9 alone: it is the one selected, and the tools use it.
+        unit9 = ("-drive8type", "0", "-drive9type", "1541", "-drive9truedrive",
+                 "-9", str(image))
+        result = execute(tmp, "unit9", [("D", "dir_wait"), ("Q", "menu_wait"),
+                                        ("V", "sector_loop"), ("R", "sector_loop")],
+                         {"drv_dev": 1, "found": 1, "dir_count": 1, "dir_bad": 1,
+                          "sector_state": 1, "sector_data": 256}, None, extra=unit9)
+        assert result["drv_dev"] == b"\x09" and result["found"] == b"\x02", result
+        assert result["dir_count"][0] >= 2 and result["dir_bad"] == b"\0", result
+        assert result["sector_state"] == b"\1", result
+        assert result["sector_data"] == image.read_bytes()[91392:91392 + 256]
+        print("PASS unit 9 alone: selected at start; directory and viewer use it", flush=True)
+
+        # A DOS command that fails keeps a buffer (DOS 2.6 does not give it back);
+        # the next tool closes everything, frees it and runs.
+        def command(text):
+            return ([("C", "command_loop")] + [(c, "command_loop") for c in text] +
+                    [(0x0D, "command_confirm"), ("Y", "select_return_wait"),
+                     ("Q", "menu_wait")])
+        result = execute(tmp, "leak", command("C:COPY=NOPE") +
+                         [("V", "sector_loop"), ("R", "sector_loop")],
+                         {"sector_state": 1, "sector_data": 256}, image,
+                         drive_reads={"bufuse": (0x024F, 1)})
+        assert result["sector_state"] == b"\1", result
+        assert result["sector_data"] == image.read_bytes()[91392:91392 + 256]
+        assert result["bufuse"][0] & 0x0F == 0, result
+        assert digest(image) == original
+        print("PASS buffer DOS kept after a failed command is freed; viewer runs", flush=True)
+
         result = execute(tmp, "no-disk", [("E", "scan_wait")],
                          {"sector_state": 1, "drv_stat": 40}, None)
         assert result["sector_state"] == b"\4", result

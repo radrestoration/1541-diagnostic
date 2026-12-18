@@ -18,7 +18,7 @@
 .import tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_bol, vid_goto, vid_clrline
 .importzp vid_color
-.import drv_open15, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_run, drv_run_exec
+.import drv_open15, drv_close_all, drv_poke, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_run, drv_run_exec
 .import iec_listen, iec_second, iec_out_eoi, iec_unlisten, iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_eoi
 .importzp drv_addr, job_res, drv_dev, run_key, run_wait
@@ -392,25 +392,61 @@ sector_init_unchecked:
         clc
         rts
 
+; Buffers 0-3 must be free: the payloads and raw jobs use drive RAM $0300-$07FF.
+; This cartridge is the only controller on the bus, so a buffer that is taken is
+; one of ours: a file a failed run could not close, or a buffer DOS 2.6 never gave
+; back (it keeps one after writing a file, and after a command that ended in an
+; error, with no channel left using it). Nobody can close anything from here but
+; us, so close every channel, as CLOSE 15 does, check that none is left open, and
+; hand back what no channel owns. Only if a channel stays open is it refused.
 sector_check_buffers:
         jsr drv_open15
         jcs sector_comm
-        ; The DOS buffer allocation map owns buffers 0-3 while files are open.
-        ; Do not initialize the disk or overwrite buffer 0 in that case.
-        SETPTR drv_addr, $024F
-        lda #1
+        jsr buffers_taken
+        jcs sector_comm
+        beq @free
+        jsr drv_close_all
+        jcs sector_comm
+        jsr drv_open15
+        jcs sector_comm
+        SETPTR drv_addr, $022B  ; channel of each secondary address 0-14
+        lda #15
         jsr drv_read
         jcs sector_comm
+        ldx #14
+:       lda drv_buf,x
+        cmp #$FF                ; $FF: not open
+        bne @open
+        dex
+        bpl :-
+        jsr buffers_taken       ; what is still marked has no owner
+        jcs sector_comm
+        beq @free
+        SETPTR drv_addr, $024F
         lda drv_buf
-        and #$0F
-        beq :+
-        lda #5
+        and #$F0
+        jsr drv_poke
+        jcs sector_comm
+        jsr buffers_taken
+        jcs sector_comm
+        bne @open
+@free:  clc
+        rts
+@open:  lda #5
         sta state
         sec
         rts
-:
-        clc
-        rts
+
+; A = DOS buffers 0-3 marked in use in the allocation map ($024F), Z set if none.
+; C=1 if the drive did not answer.
+buffers_taken:
+        SETPTR drv_addr, $024F
+        lda #1
+        jsr drv_read
+        bcs :+
+        lda drv_buf
+        and #$0F
+:       rts
 
 sector_job:
         lda #$80
@@ -645,12 +681,12 @@ dir_read:
         sec
         rts
 
+; dir_opened stays set until the close has been sent, so a failed close is tried
+; again on the way out (and the buffer check closes it in the end if not).
 dir_close:
         lda dir_opened
         beq @done
-        lda #0
-        sta dir_opened
-        lda drv_dev
+        lda dir_device          ; the drive it was opened on
         jsr iec_listen
         bcs @fail
         lda #$E0
@@ -658,6 +694,8 @@ dir_close:
         bcs @fail
         jsr iec_unlisten
         bcs @fail
+        lda #0
+        sta dir_opened
 @done:  clc
         rts
 @fail:  jsr iec_abort

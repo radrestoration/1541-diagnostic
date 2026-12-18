@@ -62,7 +62,10 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
             selected = True
         if format_confirm == 'Q' and selected and m.pc == labels['fp_exit']:
             return m, calls, outgoing, incoming, screen(m)
-        if m.pc == labels['drv_open15']:
+        if m.pc == labels['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == labels['drv_open15']:
             calls.append(('open15',))
             m.c = int(fail == 'open15')
             m.o_RTS('imp', None)
@@ -76,7 +79,7 @@ def run(statuses=None, bad_byte=None, early_eoi=None, missing_eoi=False,
                 m.m[labels['drv_buf']:labels['drv_buf'] + 128] = data
                 m.c = 0
             else:
-                assert (addr, m.a) == (0x24f, 1)
+                assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
                 calls.append(('allocation',))
                 m.m[labels['drv_buf']] = allocated
                 m.c = int(fail == 'allocation')
@@ -223,7 +226,7 @@ assert any(row.startswith(' After ') for row in rows), rows
 _, calls, _, incoming, _ = run(format_confirm='Q')
 assert not calls and not incoming
 _, calls, _, incoming, rows = run(allocated=1)
-assert calls == [('open15',), ('allocation',)] and not incoming
+assert calls == [('open15',), ('allocation',), ('open15',), ('allocation',)] and not incoming
 assert any('buffers in use' in row for row in rows)
 for options, message in (
     ({'fail': 'format'}, 'Format outcome unknown'),

@@ -17,6 +17,15 @@
 
 ### Changed
 
+- **Drive buffers in use** no longer locks the tools out until the drive is reset. DOS 2.6
+  keeps a buffer after writing a file and after a command that fails, so after a stress test
+  (or a failed DOS command) every tool refused. The check now closes every drive channel, as
+  CLOSE 15 does, and frees buffers no channel owns; it refuses only if a file stays open.
+- Directory: a close that fails is tried again on the way out, on the drive the directory
+  was opened on, instead of being forgotten with the channel still open.
+- `make test` works from a clean tree (the payload binaries the tests read were deleted as
+  intermediate files).
+- VICE tests: the drive on unit 9 alone, and a failed DOS command followed by the viewer.
 - Stress test failures say more: the byte offset, what was written and what came back, how many
   bytes of a sector differ, the DOS error in words for a failed job, and how long the step
   had run. Writing and reading the 32 KB file report the byte they stopped at.

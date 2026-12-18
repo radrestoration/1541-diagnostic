@@ -132,6 +132,9 @@ def action(keys, result=1, write_fails=False, exits=False, allocated=0):
             m.m[lbl['job_res']] = result
             m.c = 0
             m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
         elif m.pc == lbl['drv_open15']:
             calls.append(('open',))
             m.c = 0
@@ -186,7 +189,7 @@ assert calls[0:2] == [('open',), ('read', 0x24f, 1)]
 assert calls[2][0:2] == ('write', 0x300) and calls[2][2] == open(
     os.path.join(ROOT, 'build/led.bin'), 'rb').read()
 assert calls[3:] == [('exec', 0x300)] + [('delay', 250)] * 18 + [('status', 8)]
-assert action(['F5'], allocated=1) == [('open',), ('read', 0x24f, 1)]
+assert action(['F5'], allocated=1) == [('open',), ('read', 0x24f, 1), ('open',), ('read', 0x22b, 15)]
 assert any('buffers in use' in row for row in s.screen())
 # F7/F6 half-step and stay; the first step parks on track 18 and saves the parameters.
 assert action(['F7']) == [('open',), ('read', 0x24f, 1),
@@ -208,7 +211,7 @@ assert any('Track 18 seek failed: job $03' in row for row in s.screen())
 assert any('Check for a readable disk' in row for row in s.screen())
 assert action(['LSHIFT', 'F1']) == [('open',), ('read', 0x24f, 1),
                                      ('poke', 0x770, 2), ('run', 0x300, 4, 0)]
-assert action(['F7'], allocated=1) == [('open',), ('read', 0x24f, 1)]
+assert action(['F7'], allocated=1) == [('open',), ('read', 0x24f, 1), ('open',), ('read', 0x22b, 15)]
 action(['LSHIFT', 'F1'])
 assert any('Motor pulse' in row for row in s.screen())
 action(['F7'])
@@ -383,6 +386,9 @@ for status, answers in ((b'00,OK,00,00\0', True), (b'73,STARTUP,00,00\0', True),
         elif m.pc == lbl['iec_lines']:
             m.a = 0xc0
             m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
         elif m.pc == lbl['drv_open15']:
             m.c = 0
             m.o_RTS('imp', None)
@@ -439,7 +445,7 @@ def sector_action(key, status=b'00, OK,00,00\0', result=1, allocated=0):
     end = s.m.cycles + 5_000_000
     while True:
         m = s.m
-        if m.pc in (lbl['drv_open15'], lbl['drv_init_disk']):
+        if m.pc in (lbl['drv_open15'], lbl['drv_close_all'], lbl['drv_init_disk']):
             if m.pc == lbl['drv_init_disk']:
                 m.m[lbl['drv_stat']:lbl['drv_stat'] + len(status)] = status
             m.c = 0
@@ -459,7 +465,7 @@ def sector_action(key, status=b'00, OK,00,00\0', result=1, allocated=0):
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
             calls.append(('read', addr, m.a))
-            if addr == 0x24F:
+            if addr in (0x24F, 0x22B):
                 m.m[lbl['drv_buf']] = allocated
             else:
                 start = addr - 0x300
@@ -506,7 +512,7 @@ assert sector_action('R', result=3) == [('read', 0x24F, 1), ('write', 6, b'\x1f\
 assert any('Read failed: job $03' in row for row in s.screen())
 assert sector_action('R', status=b'74, DRIVE NOT READY,00,00\0') == [('read', 0x24F, 1)]
 assert any('Disk initialization failed' in row for row in s.screen())
-assert sector_action('R', allocated=1) == [('read', 0x24F, 1)]
+assert sector_action('R', allocated=1) == [('read', 0x24F, 1), ('read', 0x22B, 15)]
 assert any('Drive buffers in use' in row for row in s.screen())
 sector_action('M')
 for _ in range(5):
@@ -531,7 +537,7 @@ header = None
 end = s.m.cycles + 100_000_000
 while True:
     m = s.m
-    if m.pc in (lbl['drv_open15'], lbl['drv_init_disk']):
+    if m.pc in (lbl['drv_open15'], lbl['drv_close_all'], lbl['drv_init_disk']):
         s.down = set()
         if m.pc == lbl['drv_init_disk']:
             status = b'00, OK,00,00\0'
@@ -540,7 +546,7 @@ while True:
         m.o_RTS('imp', None)
     elif m.pc == lbl['drv_read']:
         addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-        assert (addr, m.a) == (0x24F, 1)
+        assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
         m.m[lbl['drv_buf']] = 0
         m.c = 0
         m.o_RTS('imp', None)
@@ -592,7 +598,7 @@ jobs = 0
 end = s.m.cycles + 10_000_000
 while True:
     m = s.m
-    if m.pc in (lbl['drv_open15'], lbl['drv_init_disk'], lbl['drv_write'], lbl['drv_read']):
+    if m.pc in (lbl['drv_open15'], lbl['drv_close_all'], lbl['drv_init_disk'], lbl['drv_write'], lbl['drv_read']):
         s.down = set()
         if m.pc == lbl['drv_init_disk']:
             status = b'00, OK,00,00\0'
@@ -625,7 +631,7 @@ header = None
 end = s.m.cycles + 200_000_000
 while True:
     m = s.m
-    if m.pc in (lbl['drv_open15'], lbl['drv_init_disk']):
+    if m.pc in (lbl['drv_open15'], lbl['drv_close_all'], lbl['drv_init_disk']):
         if m.pc == lbl['drv_init_disk']:
             status = b'00, OK,00,00\0'
             m.m[lbl['drv_stat']:lbl['drv_stat'] + len(status)] = status
@@ -692,7 +698,10 @@ def run_directory(target):
     end = s.m.cycles + 20_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             s.down = set()
             m.c = 0
             m.o_RTS('imp', None)
@@ -705,7 +714,7 @@ def run_directory(target):
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             m.m[lbl['drv_buf']] = dir_allocated
             m.c = 0
             m.o_RTS('imp', None)
@@ -820,7 +829,10 @@ def command_key(key, target, comm_error=False):
     end = s.m.cycles + 5_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             m.c = int(comm_error)
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_command']:
@@ -921,13 +933,16 @@ def format_test(answer, status=b'00, OK,00,00\0', allocated=0, fail_job=None,
     end = s.m.cycles + 300_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             calls.append('open')
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             calls.append('allocation')
             m.m[lbl['drv_buf']] = allocated
             m.c = 0
@@ -997,10 +1012,13 @@ def fmt_test(results=None, allocated=0, stop_after=None, dos=b'00, OK,00,00\0', 
     end = s.m.cycles + 300_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
             m.c = 0
             m.o_RTS('imp', None)
-        elif m.pc == lbl['drv_read'] and m.m[lbl['drv_addr']] == 0x4f:
+        elif m.pc == lbl['drv_open15']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_read'] and m.m[lbl['drv_addr']] in (0x4f, 0x2b):
             m.m[lbl['drv_buf']] = allocated
             m.c = 0
             m.o_RTS('imp', None)
@@ -1131,7 +1149,7 @@ for status, allocated, fail_job, expected_text in (
     calls, jobs = format_test(ord('Y'), status, allocated, fail_job)
     assert any(expected_text in r for r in s.screen()), (expected_text, s.screen())
     if allocated:
-        assert calls == ['open', 'allocation'] and not jobs
+        assert calls == ['open', 'allocation', 'open', 'allocation'] and not jobs
     elif status[0:2] != b'00':
         assert not jobs
     else:
@@ -1165,13 +1183,16 @@ def mode_key(key, allocated=0):
     end = s.m.cycles + 5_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             calls.append('open')
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             calls.append('allocation')
             m.m[lbl['drv_buf']] = allocated
             m.c = 0
@@ -1197,7 +1218,7 @@ def mode_key(key, allocated=0):
 
 for key, command in zip(b'ABCD', (b'U0>M1', b'U0>M0', b'U0>H0', b'U0>H1')):
     assert mode_key(key) == ['open', 'allocation', command, 'status']
-assert mode_key(ord('A'), allocated=1) == ['open', 'allocation']
+assert mode_key(ord('A'), allocated=1) == ['open', 'allocation', 'open', 'allocation']
 assert any('buffers in use' in row for row in s.screen())
 assert mode_key(ord('9')) == []
 assert s.m.m[lbl['drv_dev']] == 9
@@ -1220,13 +1241,16 @@ def cia_test(upper, lower, allocated=0, fail_payload=None, sample=None):
     end = s.m.cycles + 20_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             calls.append('open')
             m.c = 0
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             calls.append('allocation')
             m.m[lbl['drv_buf']] = allocated
             m.c = 0
@@ -1307,7 +1331,7 @@ for control_a, control_b, expected in (
     assert any('A: control changed  B: control changed' in row for row in s.screen()), s.screen()
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
-assert cia_test(rom1571, rom1571, allocated=1) == ['open', 'allocation']
+assert cia_test(rom1571, rom1571, allocated=1) == ['open', 'allocation', 'open', 'allocation']
 assert any('buffers in use' in row for row in s.screen())
 s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
@@ -1333,7 +1357,10 @@ def cia_active(answer, allocated=0, failure=False):
     end = s.m.cycles + 10_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             calls.append('open')
             m.c = 0
             m.o_RTS('imp', None)
@@ -1362,7 +1389,7 @@ def cia_active(answer, allocated=0, failure=False):
             raise Halt('active CIA test did not finish, pc=%04X' % m.pc)
 
 assert cia_active('Q') == []
-assert cia_active('Y', allocated=1) == ['open', 'allocation']
+assert cia_active('Y', allocated=1) == ['open', 'allocation', 'open', 'allocation']
 assert any('buffers in use' in row for row in s.screen())
 s.m.m[lbl['testkey']] = ord('Q')
 s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
@@ -1392,13 +1419,16 @@ def validate_run(answer, allocated=0, status=b'00, OK,00,00\0', failure=None):
     end = s.m.cycles + 5_000_000
     while True:
         m = s.m
-        if m.pc == lbl['drv_open15']:
+        if m.pc == lbl['drv_close_all']:
+            m.c = 0
+            m.o_RTS('imp', None)
+        elif m.pc == lbl['drv_open15']:
             calls.append(('open', m.m[lbl['drv_dev']]))
             m.c = int(failure == 'open')
             m.o_RTS('imp', None)
         elif m.pc == lbl['drv_read']:
             addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
-            assert (addr, m.a) == (0x24f, 1)
+            assert (addr, m.a) in ((0x24f, 1), (0x22b, 15))
             calls.append(('allocation',))
             m.m[lbl['drv_buf']] = allocated
             m.c = int(failure == 'read')
@@ -1476,7 +1506,10 @@ if True:  # the remaining checks cover the overlay-based screens
         end = s.m.cycles + 50_000_000
         while True:
             m = s.m
-            if m.pc == lbl['drv_open15']:
+            if m.pc == lbl['drv_close_all']:
+                m.c = 0
+                m.o_RTS('imp', None)
+            elif m.pc == lbl['drv_open15']:
                 calls.append(('open', m.m[lbl['drv_dev']]))
                 m.c = int(failure == 'open')
                 m.o_RTS('imp', None)
@@ -1488,7 +1521,7 @@ if True:  # the remaining checks cover the overlay-based screens
             elif m.pc == lbl['drv_read']:
                 addr = m.m[lbl['drv_addr']] | m.m[lbl['drv_addr'] + 1] << 8
                 calls.append(('read', addr, m.a))
-                if addr == 0x24f:
+                if addr in (0x24f, 0x22b):
                     m.m[lbl['drv_buf']] = allocated
                 else:
                     assert addr in (0x300, 0x380)
@@ -1692,7 +1725,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert not calls, calls
 
     for options, expected, last_call in (
-        ({'allocated': 1}, 'buffers in use', ('read', 0x24f, 1)),
+        ({'allocated': 1}, 'buffers in use', ('read', 0x22b, 15)),
         ({'status': b'26, WRITE PROTECT ON,00,00\0'}, 'DOS status: 26, WRITE', ('status', 120)),
         ({'failure': 'command'}, 'Communication failed', ('command', 8, b'N:DIAGNOSTIC,DI')),
         ({'failure': 'status'}, 'Communication failed', ('status', 120)),

@@ -100,7 +100,9 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
   was sent but only an observer can tell whether the drive did it (LED, head, motor).
 - Errors keep the drive's own codes (DOS status, job result `$xx`, IEC error) and add
   a hint; a read error is not assumed to mean "no disk".
-- Tools refuse to run while DOS buffers are allocated (open files).
+- Before a tool uses drive RAM it closes any drive file left open (as CLOSE 15 does) and
+  frees buffers DOS kept after a file write or a failed command. It refuses only if a
+  file stays open; reset the drive then.
 
 ## Tools
 

@@ -1313,8 +1313,9 @@ print_digit_hint:
         PRINTLN " F3 then 8/9/0/1 types that digit"
         rts
 
+; Only after closing every channel left something open (sector_check_buffers).
 print_buffers_busy:
-        PRINTLN " Drive buffers in use; close files"
+        PRINTLN " Drive buffers in use; reset the drive"
         rts
 
 ; Check that no open DOS file holds the drive buffers (sector_check_buffers).
