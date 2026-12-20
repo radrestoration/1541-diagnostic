@@ -10,7 +10,7 @@ screen, keyboard and bit-banged IEC code, so a damaged KERNAL cannot hide a driv
 fault. Small 6502 programs ("payloads") are sent into the drive's RAM, run there,
 and their results read back.
 
-> **Status: test version (v0.2).** The code is covered by
+> **Status: test version (v0.4).** The code is covered by
 > a host 6502 simulator and, for the 1541, by headless VICE with the real drive ROM.
 > Real-drive testing has only just begun. See [Verification status](#verification-status).
 > Several functions write to disks or stress the mechanism; see [Safety](#safety).
@@ -53,7 +53,7 @@ make test        # host tests on the 6502 simulator; no emulator needed
 make vice-test   # headless VICE 1541 integration run on temporary disk images
 make clean
 make release     # versioned zip + SHA256SUMS in build/release/ (committed tree only)
-make publish TAG=v0.2.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
+make publish TAG=v0.4.0   # tag, push, GitHub release (gh); notes come from CHANGELOG.md; DRY=1 previews
 ```
 
 `DRIVES/` (reference drive ROM images) is local, git-ignored material. It is needed to
@@ -73,7 +73,7 @@ needs a D71 for two-sided tests).
 ## Using it
 
 ```
-Rad Restoration 1541 Diagnostic v0.2
+Rad Restoration 1541 Diagnostic v0.4
                                          <- main menu: one line per tool
  B  Baseline (no disk needed)
  ...
@@ -118,7 +118,7 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
 | T | Timed disk read | yes | no |
 | D | Directory | yes | no |
 | A | Alignment check | yes (reference disk) | no |
-| W | Stress test | yes | **erases** |
+| W | Write stress test | yes | **erases** |
 | M | Disk BAM | yes | no |
 | F | Format: writes and reads back every track | no | **erases** |
 | L | Validate disk | yes | **changes** |

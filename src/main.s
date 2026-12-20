@@ -161,25 +161,25 @@ start:
         jmp menu_wait
 draw_menu:
         jsr draw_screen
-        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.2"
-        PRINTLNC C_WHITE, " B  Baseline (no disk needed)"
-        PRINTLN " R  Baseline (disk required)"
-        PRINTLN " H  Head exerciser"
-        PRINTLN " S  Speed test"
-        PRINTLN " V  Sector viewer"
-        PRINTLN " E  Disk error scan"
-        PRINTLN " T  Timed disk read"
-        PRINTLN " D  Directory"
-        PRINTLN " A  Alignment check"
-        PRINTLN " W  Stress test (destructive)"
-        PRINTLN " M  Disk BAM"
-        PRINTLN " F  Format"
-        PRINTLN " L  Validate disk (destructive)"
-        PRINTLN " C  Send DOS command"
+        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.4"
+        PRINTLNC C_WHITE, {" ", $90+C_WHITE, "B", $80+C_WHITE, "aseline (no disk needed)"}
+        PRINTLN {" Baseline (disk ", $90+C_WHITE, "r", $80+C_WHITE, "equired)"}
+        PRINTLN {" ", $90+C_WHITE, "H", $80+C_WHITE, "ead exerciser"}
+        PRINTLN {" ", $90+C_WHITE, "S", $80+C_WHITE, "peed test"}
+        PRINTLN {" Sector ", $90+C_WHITE, "v", $80+C_WHITE, "iewer"}
+        PRINTLN {" Disk ", $90+C_WHITE, "e", $80+C_WHITE, "rror scan"}
+        PRINTLN {" ", $90+C_WHITE, "T", $80+C_WHITE, "imed disk read"}
+        PRINTLN {" ", $90+C_WHITE, "D", $80+C_WHITE, "irectory"}
+        PRINTLN {" ", $90+C_WHITE, "A", $80+C_WHITE, "lignment check"}
+        PRINTLN {" ", $90+C_WHITE, "W", $80+C_WHITE, "rite stress test (destructive)"}
+        PRINTLN {" Disk BA", $90+C_WHITE, "M", $80+C_WHITE, ""}
+        PRINTLN {" ", $90+C_WHITE, "F", $80+C_WHITE, "ormat"}
+        PRINTLN {" Va", $90+C_WHITE, "l", $80+C_WHITE, "idate disk (destructive)"}
+        PRINTLN {" Send DOS ", $90+C_WHITE, "c", $80+C_WHITE, "ommand"}
         jsr vid_nl
-        PRINTLN " G  Scan 1571 two-sided disk"
-        PRINTLN " 7  1571 mode and side"
-        PRINTLN " 6  1570/1571 CIA timers"
+        PRINTLN {" ", $90+C_WHITE, "6", $80+C_WHITE, "526 CIA timers (1570/1571)"}
+        PRINTLN {" 15", $90+C_WHITE, "7", $80+C_WHITE, "1 mode and side"}
+        PRINTLN {" ", $90+C_WHITE, "G", $80+C_WHITE, "  Scan 1571 two-sided disk"}
         rts
 menu:
         jsr draw_menu
@@ -782,11 +782,9 @@ draw_footer:
         lda hi
         cmp #4
         bne @d
-        lda #$80                ; Probe always has its background
-        sta vid_rev
-        PRINTC C_MID, " "
-        PRINTC C_WHITE, "P"
-        PRINTC C_MID, "robe "
+        PRINTC2 C_MID, " "      ; Probe always has its background
+        PRINTC2 C_WHITE, "P"
+        PRINTC2 C_MID, "robe "
         lda #0
         sta vid_rev
         jsr vid_clrline
@@ -1765,7 +1763,7 @@ head_mech:
         rts
 
 head_led:
-        PRINTC C_GREY, " LED on/off, 2 s each"
+        PRINTC C_GREY, " LED"
         jsr buffers_ready_res
         bcc @ready
         rts
@@ -1775,18 +1773,36 @@ head_led:
         SETPTR drv_addr, DRV_CODE
         jsr drv_exec
         bcs @err
-        lda #18
-        sta tries
+        lda #0
+        sta tries               ; phase: ON, OFF, ON, two seconds each
+@phase: jsr res_pos
+        lda tries
+        lsr
+        bcs @off
+        PRINTC C_YELL, "ON"
+        jmp @hold
+@off:   PRINTC C_GREY, "OFF"
+@hold:  lda #8
+        pha
 @wait:  ldx #250
         jsr iec_delay_ms
-        jsr ui_tick
-        dec tries
+        pla
+        sec
+        sbc #1
+        pha
         bne @wait
+        pla
+        inc tries
+        lda tries
+        cmp #3
+        bne @phase
         lda #8
         jsr drv_wait_status
         bcs @err
         jsr cache_status
-        jsr res_done
+        jsr res_pos
+        PRINTC C_GREEN, "OK"
+        jsr vid_nl
         clc
         rts
 @err:   jsr res_fail_text

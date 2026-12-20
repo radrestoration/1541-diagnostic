@@ -2,9 +2,13 @@
 
 1541 Diagnostic, newest first. `make publish TAG=vX.Y.Z[-rcN]` uses the
 `## vX.Y.Z[-rcN]` section below as the GitHub release notes, so add the section
-(heading plus text) before publishing. Keep unreleased work under `## Unreleased
+(heading plus text) before publishing. Keep unreleased work under `## Unreleased`.
 
-## Unreleased
+## v0.4.0 - 2026-12-19
+
+Third release (there is no v0.3). The stress test is now on its own, F is our own track-by-track
+format, and failures say much more about what went wrong. As before it is tested on a 6502
+simulator and in VICE; treat real-drive results as observations rather than verdicts.
 
 ### New
 
@@ -39,13 +43,25 @@
   status on its own line, so it no longer wraps mid-word; Directory ends with Failed.
 - A DOS status read that comes back as a lone $FF (the drive still busy) is retried instead
   of reported as a failed initialization. Seen in VICE with a 270 RPM drive.
-- Alignment: the head's trip home ticks on the progress line, so no stray dots are left.
-
-- The file performance test is gone: the stress test is now `W` on its own, and does
+- Alignment: the head's trip home ticks on the progress line. Every wait for a key first
+  erases any progress dots. Stray dots were seen on a real drive after stopping early (not
+  reproduced; the cause is not known).
+- Menu: the command letter is shown inverted, inside the name where it fits (**B**aseline,
+  Disk **e**rror scan, Send DOS **c**ommand ...). The 1570/1571 entries are now in the
+  order 6, 7, G. Stress test is "Write stress test".
+- LED test: shows ON, OFF, ON (about 2 s each) in the result column, then OK, instead of dots.- The file performance test is gone: the stress test is now `W` on its own, and does
   the file write/read/scratch (32 KB) and the timed reads of tracks 1 and 35 itself.
   It asks for confirmation as it erases the disk.
 - The slow format moved from F to Z. DOS format (K) is unchanged and still
   not in the menu. The quick format (Q) is removed.
+
+### Known issues
+
+- Stray progress dots after stopping Alignment early, seen on one real drive.
+- The 2% fast-motor allowance and the timing of F have not been checked on real drives.
+- In VICE, K, Z and the stress test on a write-protected image show 21 (read error)
+  where a real drive should say 26 (write protect).
+- The 16 KB ROM has no room left (21 bytes at $A000) and keeps the slow format on F.
 
 ## v0.2.0 - 2026-12-03
 

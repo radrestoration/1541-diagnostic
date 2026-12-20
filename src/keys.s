@@ -1,5 +1,6 @@
 ; keys.s -- keyboard matrix scan (no KERNAL). Returns one code per key press.
 .include "../inc/hw.inc"
+.import vid_undot
 .export key_get, key_wait, key_any, testkey, f3_key
 
 ; key codes returned (PETSCII-like): letters/digits = ASCII upper case,
@@ -156,6 +157,7 @@ key_any:
 
 ; blocking: wait for a new key press
 key_wait:
+        jsr vid_undot           ; nothing is in progress while waiting for a key
 :       jsr key_get
         beq :-
         rts

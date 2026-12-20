@@ -338,8 +338,15 @@ pstr:
         jmp @l
 @nl:    jsr vid_nl
         jmp @l
-@col:   and #$0F
+@col:   pha                     ; $80+c sets colour c; $90+c adds reverse video
+        and #$0F
         sta vid_color
+        pla
+        and #$10
+        asl
+        asl
+        asl
+        sta vid_rev
         jmp @l
 @put:   jsr vid_putc
         jmp @l

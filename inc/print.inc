@@ -1,6 +1,6 @@
 ; Text output through vid_pstr, which prints the string that follows the call.
 ; Inside the string, ASCII 10 moves to the next line and a byte of $80+n sets the
-; colour to n, so a coloured line is one call.
+; colour to n ($90+n: reverse video as well), so a coloured line is one call.
 ;   PRINT "text"          PRINTLN "text"        (adds a newline)
 ;   PRINTC c, "text"      PRINTLNC c, "text"    (set colour c first)
 ;   PRINTLN2 / PRINTLNC2  end with a blank line (two newlines)
@@ -22,6 +22,10 @@
 .macro PRINTC c, s
         jsr vid_pstr
         .byte $80+c, s, 0
+.endmacro
+.macro PRINTC2 c, s            ; reverse video
+        jsr vid_pstr
+        .byte $90+c, s, 0
 .endmacro
 .macro PRINTLNC c, s
         jsr vid_pstr

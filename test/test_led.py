@@ -22,10 +22,11 @@ for initial in (0x00, 0x07, 0x08, 0xef, 0xff):
             return value
 
         m.write_hook = capture
-        m.call(0x300, max_cycles=4_500_000)
-        assert [v for v, _ in writes] == [initial | 8, initial & 0xf7, initial]
+        m.call(0x300, max_cycles=6_500_000)
+        assert [v for v, _ in writes] == [initial | 8, initial & 0xf7, initial | 8, initial]
         assert 1_950_000 < writes[1][1] - writes[0][1] < 2_000_000
         assert 1_950_000 < writes[2][1] - writes[1][1] < 2_000_000
+        assert 1_950_000 < writes[3][1] - writes[2][1] < 2_000_000
         assert m.i == irq_disabled
-        assert m.cycles < 4_500_000
+        assert m.cycles < 6_500_000
 print('PASS LED pulse, timing, port restoration and interrupt state')

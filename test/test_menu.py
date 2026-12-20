@@ -75,17 +75,17 @@ s.run_until(lbl['menu_wait'])
 assert not any('No drive answered' in r for r in s.screen()), s.screen()
 assert not any('CRSR LEFT/RIGHT' in r for r in s.screen()), s.screen()
 assert not any('select drive 8 9 10 11' in r for r in s.screen())
-assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.2'
+assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.4'
 assert s.screen()[23] == 'Drive  08   09   10   11   Probe'
 assert not any('P  Probe' in row for row in s.screen())
-assert any('B  Baseline (no disk needed)' in row for row in s.screen())
-assert any('R  Baseline (disk required)' in row for row in s.screen())
+assert any(' Baseline (no disk needed)' in row for row in s.screen())
+assert any(' Baseline (disk required)' in row for row in s.screen())
 assert s.screen()[24] == 'No drive at selected unit'
 print('--- menu reached after %d cycles' % s.m.cycles)
 print('\n'.join(r for r in s.screen() if r))
-assert any('B  Baseline (no disk needed)' in row for row in s.screen()), 'baseline menu entry scrolled off screen'
-if not any('H  Head exerciser' in r for r in s.screen()):
-    print('MISSING "H  Head exerciser"')
+assert any(' Baseline (no disk needed)' in row for row in s.screen()), 'baseline menu entry scrolled off screen'
+if not any(' Head exerciser' in r for r in s.screen()):
+    print('MISSING "Head exerciser"')
     sys.exit(1)
 s.down = {'B'}
 s.run_cycles(2_000_000)
@@ -188,7 +188,7 @@ calls = action(['F5'])
 assert calls[0:2] == [('open',), ('read', 0x24f, 1)]
 assert calls[2][0:2] == ('write', 0x300) and calls[2][2] == open(
     os.path.join(ROOT, 'build/led.bin'), 'rb').read()
-assert calls[3:] == [('exec', 0x300)] + [('delay', 250)] * 18 + [('status', 8)]
+assert calls[3:] == [('exec', 0x300)] + [('delay', 250)] * 24 + [('status', 8)]
 assert action(['F5'], allocated=1) == [('open',), ('read', 0x24f, 1), ('open',), ('read', 0x22b, 15)]
 assert any('buffers in use' in row for row in s.screen())
 # F7/F6 half-step and stay; the first step parks on track 18 and saves the parameters.

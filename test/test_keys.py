@@ -9,7 +9,8 @@ import toolcfg                                   # (stand-in for rad-tools commo
 CA65, LD65 = toolcfg.tool('CA65'), toolcfg.tool('LD65')
 def sh(*a): subprocess.run(a, check=True, cwd=ROOT)
 sh(CA65, '-I', '.', '-o', 'build/keys_t.o', 'src/keys.s')
-sh(LD65, '-C', 'test/keys_test.cfg', '-o', 'build/keys_t.bin', '-Ln', 'build/keys_t.lbl', 'build/keys_t.o')
+sh(CA65, '-o', 'build/keys_stub.o', 'test/keys_stub.s')
+sh(LD65, '-C', 'test/keys_test.cfg', '-o', 'build/keys_t.bin', '-Ln', 'build/keys_t.lbl', 'build/keys_t.o', 'build/keys_stub.o')
 lbl = {}
 for l in open(os.path.join(ROOT, 'build/keys_t.lbl')):
     p = l.split()

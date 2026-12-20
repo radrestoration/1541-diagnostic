@@ -1,4 +1,4 @@
-; Switch the activity LED on and off for about two seconds each, then restore port B.
+; Switch the activity LED on and off for about two seconds each (on, off, on), then restore port B.
 ; The DOS is paused while this runs; no stepper, motor or direction bits change.
 .segment "CODE"
         php
@@ -11,6 +11,11 @@
         pla
         pha
         and #$F7
+        sta $1C00
+        jsr long_delay
+        pla
+        pha
+        ora #$08
         sta $1C00
         jsr long_delay
         pla
