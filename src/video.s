@@ -31,8 +31,9 @@ vid_init:
         sta VIC_D011
         lda #$C8                ; 40 columns (bit3), no multicolour, no scroll
         sta VIC_D016
-        lda #0
+        lda #0                  ; black border round a blue screen
         sta VIC_BORDER
+        lda #6
         sta VIC_BG
         lda #1
         sta vid_color

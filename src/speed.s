@@ -134,6 +134,9 @@ speed_prepare:
         cmp #3
         bne :+
         jsr sp_msg
+.ifndef ROM16                    ; no room in the 16 KB ROM
+        PRINTLN " Failed while starting the disk"
+.endif
         jsr comm_fail
         sec
         rts
@@ -173,6 +176,9 @@ speed_run:
         beq @burst
 @stop:  jmp speed_resync
 @comm:  jsr sp_msg
+.ifndef ROM16                    ; no room in the 16 KB ROM
+        PRINTLN " Failed during the test"
+.endif
         jsr comm_fail
         PRINTLN " Power-cycle the drive"
         jsr speed_resync
@@ -274,6 +280,9 @@ speed_resync:
         cmp #3
         bne @ok
         jsr sp_msg
+.ifndef ROM16                    ; no room in the 16 KB ROM
+        PRINTLN " Failed after the test"
+.endif
         jsr comm_fail
         sec
         rts

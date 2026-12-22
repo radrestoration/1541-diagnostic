@@ -203,7 +203,7 @@ assert any('Turns:      48' in r for r in screen(m)), screen(m)
 print('PASS last-ten window and bounded history')
 
 # --- The latest reading is green in limits, red outside, grey when too slow to trust.
-for last, color in ((3000, 5), (3100, 2), (2900, 2), (1500, 15)):
+for last, color in ((3000, 13), (3100, 10), (2900, 10), (1500, 15)):
     m, calls = run([([3000, 3000, 3000, last], {})], stop_after=1)
     rows = screen(m)
     r = next(i for i, row in enumerate(rows) if row.startswith(' Now'))

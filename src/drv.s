@@ -312,8 +312,8 @@ drv_init_disk:
         bcs @e
         jsr iec_unlisten
         bcs @e
-        lda #8
-        jmp drv_wait_status
+        lda #60                 ; ~15 s: a disk it cannot read keeps the drive busy
+        jmp drv_wait_status     ; retrying (and deaf to the bus) for several seconds
 @e:     jsr iec_abort
         sec
         rts

@@ -49,6 +49,11 @@ simulator and in VICE; treat real-drive results as observations rather than verd
 - Menu: the command letter is shown inverted, inside the name where it fits (**B**aseline,
   Disk **e**rror scan, Send DOS **c**ommand ...). The 1570/1571 entries are now in the
   order 6, 7, G. Stress test is "Write stress test".
+- Disk initialize waits up to about 15 s (was 2 s) for the drive. A disk the drive cannot read (an
+  Apple-formatted one, say) keeps it retrying and deaf to the bus, which was reported as
+  "Communication failed (err 02)" on every page that starts by initializing the disk.
+- Speed test: a communication failure now says when it happened (starting the disk, during the
+  test, or after it), next to the error code. Not in the 16 KB ROM (no room).
 - LED test: shows ON, OFF, ON (about 2 s each) in the result column, then OK, instead of dots.- The file performance test is gone: the stress test is now `W` on its own, and does
   the file write/read/scratch (32 KB) and the timed reads of tracks 1 and 35 itself.
   It asks for confirmation as it erases the disk.

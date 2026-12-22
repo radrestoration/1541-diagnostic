@@ -229,7 +229,7 @@ for key, unit in (('9', 9), ('0', 10), ('1', 11), ('8', 8)):
         color = 0xd800 + 23 * 40 + 6 + drive * 5
         present = bool(s.m.m[lbl['found']] >> drive & 1)
         assert all(s.m.m[pos + i] & 0x80 for i in range(4))             # always on a background
-        assert s.m.m[color] == s.m.m[color + 3] == s.m.m[color + 1] == (5 if present else 11)
+        assert s.m.m[color] == s.m.m[color + 3] == s.m.m[color + 1] == (13 if present else 14)
         assert s.m.m[color + 2] == (7 if drive == index else (13 if present else 12))
 s.m.m[lbl['found']] = 1
 s.down = set()
@@ -1789,17 +1789,17 @@ if True:  # the remaining checks cover the overlay-based screens
     assert s.screen()[21] == ' Failed', s.screen()
     assert cell(9)[0].rstrip() == ' 9 no header', cell(9)
     expected_cells = {
-        1: (fmt(1, 1, 100, 0), (5, 5, 5)),
-        2: (fmt(2, 2, 33, 66), (5, 2, 7)),
-        3: (fmt(3, 4, 87, 50), (2, 7, 7)),
-        4: (fmt(4, 4, 80, 80), (5, 7, 7)),
-        5: (fmt(5, 5, 75, 81), (5, 2, 2)),
-        6: (fmt(6, 6, 81, 6), (5, 7, 7)),
-        7: (fmt(7, 7, 87, 50), (5, 7, 7)),
-        8: (fmt(8, 8, 0, 0), (5, 2, 5)),
-        18: (fmt(18, 18, 87, 50), (5, 7, 7)),
-        19: (fmt(19, 19, 87, 50), (5, 7, 7)),
-        35: (fmt(35, 35, 87, 50), (5, 7, 7)),
+        1: (fmt(1, 1, 100, 0), (13, 13, 13)),
+        2: (fmt(2, 2, 33, 66), (13, 10, 7)),
+        3: (fmt(3, 4, 87, 50), (10, 7, 7)),
+        4: (fmt(4, 4, 80, 80), (13, 7, 7)),
+        5: (fmt(5, 5, 75, 81), (13, 10, 10)),
+        6: (fmt(6, 6, 81, 6), (13, 7, 7)),
+        7: (fmt(7, 7, 87, 50), (13, 7, 7)),
+        8: (fmt(8, 8, 0, 0), (13, 10, 13)),
+        18: (fmt(18, 18, 87, 50), (13, 7, 7)),
+        19: (fmt(19, 19, 87, 50), (13, 7, 7)),
+        35: (fmt(35, 35, 87, 50), (13, 7, 7)),
     }
     for track, (text, colors) in expected_cells.items():
         got, row, col = cell(track)
@@ -1831,7 +1831,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert cell(3)[0] == fmt(3, 3, 87, 50, '*', ' '), cell(3)
     assert cell(4)[0] == fmt(4, None, None, None)
     got, row, col = cell(3)
-    assert s.m.m[0xd800 + row * 40 + col + 9] == 2
+    assert s.m.m[0xd800 + row * 40 + col + 9] == 10
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 

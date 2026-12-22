@@ -45,14 +45,14 @@ X_STOPS = 1                     ; "Any key stops"
         sta vid_color
 .endmacro
 
-; Colours used by the pages (C64 palette numbers)
+; Colours used by the pages (C64 palette numbers), chosen for a blue background
 C_WHITE  = 1
-C_RED    = 2
+C_RED    = 10                   ; light red
 C_CYAN   = 3
-C_GREEN  = 5
+C_GREEN  = 13                   ; light green
 C_YELL   = 7
-C_DARK   = 11
-C_MID    = 12
+C_DARK   = 14                   ; light blue: an absent drive's box
+C_MID    = 15                   ; light grey
 C_LGREEN = 13
 C_GREY   = 15
 

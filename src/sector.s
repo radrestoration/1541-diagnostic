@@ -1334,9 +1334,9 @@ alignment_cell:
         adc #1
         cmp align_read_track,x
         bne @wrong
-        lda #5
+        lda #C_GREEN
         bne @color
-@wrong: lda #2
+@wrong: lda #C_RED
 @color: sta vid_color
         pla
         jsr print_pad2
@@ -1397,7 +1397,7 @@ alignment_table_percent:
         lda align_percent_kind
         cmp #1
         bne @dash
-        lda #5                  ; nothing readable between tracks is 0%
+        lda #C_GREEN            ; nothing readable between tracks is 0%
         sta vid_color
         lda #0
         jsr print_pad3
@@ -1452,12 +1452,12 @@ alignment_table_percent:
         bcc @green
         cpx #81
         bcc @yellow
-@red:   lda #2
+@red:   lda #C_RED
         bne @set_color
 @yellow:
-        lda #7
+        lda #C_YELL
         bne @set_color
-@green: lda #5
+@green: lda #C_GREEN
 @set_color:
         sta vid_color
         pla

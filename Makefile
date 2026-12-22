@@ -72,7 +72,7 @@ build/ramtest_b.bin: drive/ramtest.s inc/drive.inc drive/drv0500.cfg
 # delete them as intermediate files once the objects are built).
 .SECONDARY: $(PAYLOADS:%=build/%.bin)
 
-build/%.o: src/%.s inc/hw.inc inc/drive.inc src/refs.inc $(PAYLOADS:%=build/%.bin)
+build/%.o: src/%.s inc/hw.inc inc/drive.inc inc/print.inc src/refs.inc $(PAYLOADS:%=build/%.bin)
 	$(CA65) -I . -o $@ $<
 
 build/sector.o: src/sector.s inc/hw.inc inc/drive.inc drive/format.inc build/align.bin build/ciatest.bin build/format.bin
