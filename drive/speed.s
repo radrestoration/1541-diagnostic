@@ -4,24 +4,25 @@
 ; seen exactly once in between. A duplicate or an incomplete set
 ; restarts the attempt, so a missed header is never reported as a revolution.
 ;
-; Parameters ($07C0): +0 mode (0 continue, 1 stop the motor, wait, restart it),
-;   +1 rest time in 65.5 ms ticks (mode 1), +2 burst length in ticks.
+; Parameters ($07C0): +0, +1 unused, +2 burst length in 65.5 ms ticks,
+; +3 speed-zone bits for $1C00 bits 5-6, plus one (1-4),
+; or 0 for the zone of the track DOS says the head is on ($22; left alone if that is 0).
+; DOS sets the zone only when it moves the head, so after a reset it may not match.
 ; No DOS state is needed: the first header with a good checksum fixes the track,
 ; whatever the head is over, and later headers must agree with it.
-; Results: DRV_RESULT+16.. (see S_EVENTS below); events at $0700, six bytes each:
+; Results: DRV_RESULT+16.. (see S_EVENTS below); events at $07C4, six bytes each:
 ;   24-bit period in cycles, 24-bit end time in cycles since the burst started.
-; The motor is left on; the caller runs a DOS job afterwards so DOS owns it again.
+; The motor is left on; the host switches it off when the test ends.
 .macpack longbranch
 .include "../inc/drive.inc"
 .include "rpm_header.inc"
 
-P_MODE     = $07C0
-P_REST     = $07C1
 P_LIMIT    = $07C2
-; The events sit in the DOS BAM buffer ($0700-$076F). The host must re-initialize
-; the disk afterwards so DOS reloads the BAM it overwrote here.
-EVENTS     = $0700
-MAX_EVENTS = 18
+; The events sit at the top of the DOS BAM buffer, after the parameters, so that the
+; code can use the rest of it. The host must re-initialize the disk afterwards so DOS
+; reloads the BAM it overwrote here.
+EVENTS     = $07C4
+MAX_EVENTS = 10
 
 ; Summary the host reads back (DRV_RESULT+16..): live counters live here directly.
 S_EVENTS = $0790
@@ -32,9 +33,8 @@ c_byte   = $0794            ; byte-ready timeouts
 c_bad    = $0795            ; invalid or foreign blocks (saturating)
 c_dup    = $0796            ; duplicates (saturating)
 c_inc    = $0797            ; incomplete sets (saturating)
-v_first0 = $0798            ; first valid header time, FFFFFF if none
-v_first1 = $0799
-v_first2 = $079A
+v_mask     = $0798          ; (was the first valid header time)
+v_nsect    = $0799          ; sectors on that track
 S_END    = $079B            ; burst length in cycles, 3 bytes
 S_TRACK  = $079E            ; track the headers came from (0 none)
 v_ts0      = $07A0          ; 32-bit time since the timer was started
@@ -49,7 +49,6 @@ v_pcr      = $07A8
 v_acr      = $07A9
 v_latch0   = $07AA
 v_latch1   = $07AB
-v_first_ok = $07AC
 v_evptr    = $07AD
 v_anchor   = $07AE          ; nonzero when an anchor header is held
 v_asector  = $07AF
@@ -59,10 +58,10 @@ v_at2      = $07B2
 v_seen     = $07B3          ; 3 bytes
 v_count    = $07B6
 v_sector   = $07B7
-v_mask     = $07B8
-v_nsect    = $07B9          ; sectors on that track
+v_sig      = $07B8          ; the anchor block's eight raw bytes (SIG_LEN)
 VARS_FIRST = $0790
-VARS_LAST  = $07B9
+VARS_LAST  = $07BF
+SIG_LEN    = 8
 
 rpm_any_id = 1
 rpm_no_match = 1
@@ -102,29 +101,43 @@ skip:
         and #$3f
         ora #$40
         sta $180b
-        lda P_MODE
-        beq @motor_on
-        lda $1c00               ; stop the motor and wait for the spindle to rest
-        and #$fb
-        sta $1c00
-        jsr init_timer
-@rest:  jsr stamp
-        lda v_ts2
-        cmp P_REST
-        bcc @rest
-        jmp @start
-@motor_on:
         lda $1c00
         and #$04
         sta S_FLAGS             ; was the motor already running?
-@start: lda $1c00
+        lda $1c00
         ora #$04
         sta $1c00
-        jsr init_timer
-        lda #$ff
-        sta v_first0
-        sta v_first1
-        sta v_first2
+        lda $07c3               ; speed zone: the host's request, else DOS's own idea of
+        beq @dos                ; where the head is (its zero page $22, the track the head
+        sec                     ; last reached), by the same tracks DOS uses
+        sbc #1
+        asl
+        asl
+        asl
+        asl
+        asl
+        jmp @set
+@dos:   lda $22
+        beq :+                  ; DOS does not know: leave the zone alone
+        ldx #$60
+        cmp #18
+        bcc @x
+        ldx #$40
+        cmp #25
+        bcc @x
+        ldx #$20
+        cmp #31
+        bcc @x
+        ldx #0
+@x:     txa
+@set:   sta v_mask
+        lda $1c00
+        and #$9f
+        ora v_mask
+        sta $1c00
+        lda #0
+        sta v_mask
+:       jsr init_timer
 
 loop:   jsr stamp
         lda v_ts3
@@ -165,6 +178,8 @@ check_sector:
         bcs finish
         jmp loop
 learn_track:                    ; first good header: its track sets the sector count
+        ldx #0                  ; ... and the raw-block anchor means nothing now
+        stx v_anchor
         sta S_TRACK
         ldx #21
         cmp #18
@@ -184,6 +199,12 @@ not_valid:
         jeq loop
 bad_block:
         SATINC c_bad
+        lda c_valid             ; no valid header yet: a foreign disk, perhaps; time
+        jne loop                ; its blocks by their raw bytes instead
+        jsr sig_block
+        lda S_EVENTS
+        cmp #MAX_EVENTS
+        jcs finish
         jmp loop
 
 finish: jsr stamp
@@ -254,16 +275,7 @@ stamp:
 ; A = sector of a valid header observed at v_ts.
 track_header:
         sta v_sector
-        lda v_first_ok
-        bne :+
-        inc v_first_ok
-        lda v_ts0
-        sta v_first0
-        lda v_ts1
-        sta v_first1
-        lda v_ts2
-        sta v_first2
-:       lda v_anchor
+        lda v_anchor
         beq anchor_here
         lda v_sector
         cmp v_asector
@@ -350,6 +362,52 @@ sector_bit:
         rts
 bit_table: .byte 1,2,4,8,16,32,64,128
 
+
+; A block with sync but no valid header: its eight raw bytes are its identity. Remember one;
+; when the same bytes come round again after at least 65 ms (a turn is 200 ms at 300 RPM)
+; that is one turn. The same bytes sooner mean a block that repeats within a turn (the
+; data field of every blank Apple II sector, say), which is no use as a mark: the next
+; block is tried instead; so does one that returns after 330 ms or more (a turn was
+; missed). Uses the header anchor's time.
+sig_block:
+        lda v_anchor
+        beq sig_new
+        ldx #SIG_LEN-1
+@cmp:   lda rpm_raw_header,x
+        cmp v_sig,x
+        bne sig_return
+        dex
+        bpl @cmp
+        lda v_ts2
+        sec
+        sbc v_at2
+        cmp #2                  ; two 65.5 ms ticks or more
+        bcc @drop
+        cmp #5                  ; ... and under 330 ms: a longer wait means turns were
+        bcs @drop               ; missed, and the figure would be a multiple of the truth
+        jsr record_event
+@drop:  lda #0
+        sta v_anchor
+        rts
+sig_new:
+        lda #1
+        sta v_anchor
+        ldx #SIG_LEN-1
+:       lda rpm_raw_header,x
+        sta v_sig,x
+        dex
+        bpl :-
+        lda v_ts0
+        sta v_at0
+        lda v_ts1
+        sta v_at1
+        lda v_ts2
+        sta v_at2
+sig_return:
+        rts
+
 .include "rpm_capture_impl.inc"
 .include "rpm_header_impl.inc"
-.assert * <= EVENTS, error, "speed payload overlaps the event buffer"
+; $0770-$0773 are the target-header parameters, which this payload does not use;
+; the decoder's scratch starts at $0774.
+.assert * <= DRV_PARAM+4, error, "speed payload overlaps the decoder scratch"

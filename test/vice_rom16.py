@@ -42,9 +42,9 @@ with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
     r = run("file", [("W", "fileperf_confirm"), ("Y", "fileperf_wait")], {"fp_failed": 1})
     assert r["fp_failed"] == b"\0", r
     print("PASS 16 KB ROM: file overlay, stress test", flush=True)
-    # the 1571 pages are in this build too (the CIA page refuses a 1541 by its ROM)
+    # the 1570/1571 pages are not in this build: not on the menu, and their keys do nothing
     v.labels["screen"] = 0x400
-    r = run("cia", [("6", "cia_wait")], {"screen": 400})
+    r = run("menu", [("6", "menu_wait"), ("7", "menu_wait"), ("G", "menu_wait")], {"screen": 1000})
     shown = "".join(chr(c + 96 if 1 <= c <= 26 else c) for c in (b & 127 for b in r["screen"]))
-    assert "Unknown or unsupported ROM" in shown, shown
-    print("PASS 16 KB ROM: 1570/1571 CIA page checks the drive ROM", flush=True)
+    assert "aseline (no disk needed)" in shown and "1571" not in shown and "CIA" not in shown, shown
+    print("PASS 16 KB ROM: no 1570/1571 pages", flush=True)

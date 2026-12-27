@@ -48,11 +48,14 @@ class Sys:
         if a == 0xDC07: s.tb_latch = (s.tb_latch & 0x00FF) | v << 8
         if a == 0xDC0F and v & 0x10 and v & 1: s.tb_start = s.m.cycles
         return v
-    def screen(s):
+    def screen(s, raw=False):
+        # Page rows sit one below the banner; raw=True is the screen as it is, for
+        # routines run without draw_screen.
         rows = []
         for r in range(25):
             t = ''
-            for b in s.m.m[0x400+r*40:0x400+r*40+40]:
+            q = r if raw else r + (r < 22)
+            for b in s.m.m[0x400+q*40:0x400+q*40+40]:
                 c = b & 0x7F
                 t += '@' if c == 0 else chr(0x60+c) if 1 <= c <= 26 else chr(c) if 32 <= c < 0x60 else '?'
             rows.append(t.rstrip())
@@ -75,7 +78,7 @@ s.run_until(lbl['menu_wait'])
 assert not any('No drive answered' in r for r in s.screen()), s.screen()
 assert not any('CRSR LEFT/RIGHT' in r for r in s.screen()), s.screen()
 assert not any('select drive 8 9 10 11' in r for r in s.screen())
-assert s.screen()[0] == 'Rad Restoration 1541 Diagnostic v0.4'
+assert bytes(b & 0x7f for b in s.m.m[0x400:0x400+3]) == bytes((0x52, 1, 4))   # the banner is on row 0 ('Rad ...')
 assert s.screen()[23] == 'Drive  08   09   10   11   Probe'
 assert not any('P  Probe' in row for row in s.screen())
 assert any(' Baseline (no disk needed)' in row for row in s.screen())
@@ -222,7 +225,7 @@ before = s.screen()[:23]
 for key, unit in (('9', 9), ('0', 10), ('1', 11), ('8', 8)):
     assert action([key]) == []
     assert s.m.m[lbl['drv_dev']] == unit
-    assert s.screen()[:23] == before
+    assert s.screen()[:23] == before, [(a, b) for a, b in zip(before, s.screen()[:23]) if a != b]
     index = unit - 8
     for drive in range(4):
         pos = 0x400 + 23 * 40 + 6 + drive * 5
@@ -369,7 +372,7 @@ for failed in (False, True):
             m.step()
         assert m.cycles < 1_000_000
     assert m.m[lbl['nfail']] == int(failed)
-    assert any('Communication failed' in row for row in t.screen()) == failed
+    assert any('Communication failed' in row for row in t.screen(raw=True)) == failed
 print('PASS baseline sensor communication failure accounting')
 
 for status, answers in ((b'00,OK,00,00\0', True), (b'73,STARTUP,00,00\0', True),
@@ -428,8 +431,20 @@ addr = lbl['vid_pstr']
 m.m[0x3000:0x3007] = bytes((0x20, addr & 0xff, addr >> 8, ord('X'), ord('Y'), ord('Z'), 0))
 m.pc = 0x3000
 t.run_until(0x3007, limit=1_000_000)
-assert t.screen()[21].endswith('X') and t.screen()[22].startswith('YZ'), t.screen()
+assert t.screen(raw=True)[21].endswith('X') and t.screen(raw=True)[22].startswith('YZ'), t.screen(raw=True)
 assert m.m[0x400 + 23 * 40:0x400 + 25 * 40] == bytes([ord('!')]) * 80
+# The spinner turns in the cell at the cursor without moving it, and what is printed next erases it.
+t.m.m[lbl['vid_row']] = 5
+t.m.m[lbl['vid_col']] = 3
+frames = []
+for _ in range(5):
+    t.m.call(lbl['vid_spin'])
+    frames.append(t.m.m[0x400 + 5 * 40 + 3])
+assert frames == [0x7C, 0x6C, 0x7B, 0x7E, 0x7C] and t.m.m[lbl['vid_col']] == 3, frames
+t.m.a = ord('X')
+t.m.call(lbl['vid_putc'])
+assert t.m.m[0x400 + 5 * 40 + 3] == 0x58 and t.m.m[0x400 + 5 * 40 + 4] != 0x7C, t.m.m[0x400 + 5 * 40 + 3]
+print('PASS spinner')
 print('PASS inline text remains intact when scrolling during printing')
 
 s.down = set()
@@ -757,8 +772,8 @@ assert ('iec_second', 0xf0, 8) in dir_calls
 assert ('iec_tksa', 0x60, 8) in dir_calls
 assert any('1234  "FIRST" PRG' in r for r in s.screen()), s.screen()
 assert any('65535  "OPEN" *SEQ<' in r for r in s.screen()), s.screen()
-assert any('FILE19' in r for r in s.screen()) and not any('FILE20' in r for r in s.screen())
-assert s.screen()[21] == ' N next page' and s.screen()[22] == ' Q to exit', s.screen()
+assert any('FILE18' in r for r in s.screen()) and not any('FILE19' in r for r in s.screen()), s.screen()
+assert s.screen()[20] == ' N next page' and s.screen()[22] == ' Q to exit', s.screen()
 assert s.screen()[23].startswith('Drive  08')
 s.m.m[lbl['testkey']] = ord('N')
 run_directory('dir_wait')
@@ -1785,8 +1800,7 @@ if True:  # the remaining checks cover the overlay-based screens
     runs = [call for call in calls if call[0] in ('run', 'exec')]
     assert len(runs) == 36 and all(call[2:4] == (6, 29) for call in runs)
     assert [call[0] for call in runs] == ['run'] + ['exec'] * 35     # uploaded once
-    assert s.screen()[20] == ' 3 bad tracks', s.screen()
-    assert s.screen()[21] == ' Failed', s.screen()
+    assert s.screen()[20].startswith(' 3 bad tracks') and s.screen()[20].endswith(' Failed'), s.screen()
     assert cell(9)[0].rstrip() == ' 9 no header', cell(9)
     expected_cells = {
         1: (fmt(1, 1, 100, 0), (13, 13, 13)),
@@ -1807,7 +1821,7 @@ if True:  # the remaining checks cover the overlay-based screens
         if colors:
             for offset, color in zip((3, 8, 13), colors):
                 if color is not None:
-                    assert s.m.m[0xd800 + row * 40 + col + offset] == color, (track, offset, s.screen())
+                    assert s.m.m[0xd800 + (row + 1) * 40 + col + offset] == color, (track, offset, s.screen())
 
     # A drive key only changes the drive; Space runs the table again on it.
     s.m.m[lbl['testkey']] = ord('9')
@@ -1831,7 +1845,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert cell(3)[0] == fmt(3, 3, 87, 50, '*', ' '), cell(3)
     assert cell(4)[0] == fmt(4, None, None, None)
     got, row, col = cell(3)
-    assert s.m.m[0xd800 + row * 40 + col + 9] == 10
+    assert s.m.m[0xd800 + (row + 1) * 40 + col + 9] == 10
     s.m.m[lbl['testkey']] = ord('Q')
     s.run_until(lbl['menu_wait'], limit=s.m.cycles + 5_000_000)
 

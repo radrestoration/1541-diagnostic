@@ -11,15 +11,15 @@
 .include "../inc/drive.inc"
 .include "../inc/print.inc"
 .import end_failed
-.import draw_screen, sel_present, select_drive_key, comm_fail, print_stat, sector_error
+.import draw_screen, sel_present, select_drive_key, comm_fail, sector_error
 .import select_return_wait
-.import sector_init, fetch_track, sector_check_buffers
+.import sector_check_buffers
 .importzp sector_state, track
 .import vid_pstr, vid_putc, vid_nl, vid_dec8, vid_goto, vid_clrline
 .importzp vid_color
 .import key_wait, key_any
 .importzp testkey
-.import drv_write, drv_read, drv_run, drv_run_exec, drv_buf
+.import drv_write, drv_read, drv_poke, drv_run, drv_run_exec, drv_buf
 .importzp drv_addr, run_key
 .import rpm_calculate
 .importzp rpm_period, rpm_low, rpm_high, rpm_value
@@ -64,8 +64,8 @@ tot_byte:    .res 2
 tot_bad:     .res 2
 sp_shown:    .res 1         ; status code on screen
 msg_shown:   .res 1         ; an error message has the status area
-dos_pre:     .res 1         ; DOS could not read the disk before the test
-dos_note:    .res 1         ; DOS did not re-initialize after the test
+sp_zone:     .res 1         ; speed zone asked of the payload: 0 as DOS left it, else 1-4
+sp_zwr:      .res 1         ; the zone changed: send the parameters again
 running:     .res 1
 n_rel:       .res 1
 n_out:       .res 1
@@ -80,10 +80,11 @@ speed_test:
         SETPTR rpm_high, DEF_HIGH
 speed_restart:
         lda #0
-        ldx #(dos_note-ev_count)
+        ldx #(sp_zwr-ev_count)
 :       sta ev_count,x          ; events, burst count, totals and flags
         dex
         bpl :-
+        inc sp_zwr              ; send the parameters before the first burst
         jsr sel_present
         bne :+
         jsr draw_screen
@@ -95,10 +96,7 @@ speed_restart:
         jsr speed_update
         jsr speed_prepare
         bcs speed_failed        ; the reason is on screen
-        lda dos_pre
-        beq :+
-        jsr speed_dosnote
-:       jsr speed_run
+        jsr speed_run
         bcs speed_failed
         lda #0
         sta running
@@ -113,44 +111,28 @@ speed_wait:
         jcs speed_restart
         rts
 
-; The payload overwrites drive RAM $0300-$07FF, so no DOS file may be open.
-; DOS is only used to park the head on track 18 and start the motor; if it cannot
-; read the disk the test goes ahead regardless (the drive may be what is wrong), and
-; the page says what DOS reported. C=1 after printing why the test cannot start.
+; The payload overwrites drive RAM $0300-$07FF, so no DOS file may be open. That is
+; the only thing checked: the payload starts the motor itself and measures whatever
+; track the head is on. C=1 after printing why the test cannot start.
 speed_prepare:
         jsr sector_check_buffers
-        bcc @free
+        bcc @ok
         jsr sp_msg
         jsr sector_error
         sec
         rts
-@free:  jsr sector_init
-        bcs @unread
-        lda #18
-        jsr fetch_track
-        bcc @ok
-@unread:
-        lda sector_state
-        cmp #3
-        bne :+
-        jsr sp_msg
-.ifndef ROM16                    ; no room in the 16 KB ROM
-        PRINTLN " Failed while starting the disk"
-.endif
-        jsr comm_fail
-        sec
-        rts
-:       lda #1
-        sta dos_pre
 @ok:    clc
         rts
 
-; Bursts until a key is pressed. Always re-initializes the disk afterwards: the
-; payload keeps its events in the drive's BAM buffer.
+; Bursts until a key is pressed, then the motor is switched off again.
 speed_run:
-@burst: lda burst_no
-        bne @nowrite
-        DRV_WRITE burst_params, $07C0, 3
+@burst: lda sp_zwr
+        beq @nowrite
+        lda sp_zone
+        sta burst_params+3
+        lda #0
+        sta sp_zwr
+        DRV_WRITE burst_params, $07C0, 4
         bcs @comm
 @nowrite:
         lda #0
@@ -166,6 +148,7 @@ speed_run:
 @ran:   bcs @comm
         jsr speed_collect
         bcs @comm
+        jsr speed_zone
         inc burst_no
         bne :+
         dec burst_no
@@ -174,17 +157,32 @@ speed_run:
         bne @stop
         jsr key_any
         beq @burst
-@stop:  jmp speed_resync
+@stop:  jmp speed_motor_off
 @comm:  jsr sp_msg
-.ifndef ROM16                    ; no room in the 16 KB ROM
-        PRINTLN " Failed during the test"
-.endif
         jsr comm_fail
-        PRINTLN " Power-cycle the drive"
-        jsr speed_resync
         sec
         rts
-burst_params: .byte 0, 0, BURST_TICKS
+burst_params: .byte 0, 0, BURST_TICKS, 0
+
+; Nothing read yet, not even a sync mark seen as a raw block: the drive's speed zone
+; may not match the track under the head (DOS sets it only when it moves the head), so
+; try each zone in turn until headers appear, once five bursts (spin-up included) have shown nothing.
+speed_zone:
+        lda burst_no            ; the first bursts may only be spin-up
+        cmp #5
+        bcc @r
+        lda ev_count
+        ora tot_valid
+        ora tot_valid+1
+        bne @r
+        ldx sp_zone
+        inx
+        cpx #5
+        bcc :+
+        ldx #1
+:       stx sp_zone
+        inc sp_zwr
+@r:     rts
 
 ; Parse one burst: drv_buf+17.. holds the payload summary.
 speed_collect:
@@ -206,8 +204,8 @@ speed_collect:
         bne :+
         clc
         rts
-:       SETPTR drv_addr, $0700
-        lda sp_left             ; up to 18 events of six bytes
+:       SETPTR drv_addr, $07C4
+        lda sp_left             ; up to 10 events of six bytes
         asl
         sta sp_off
         asl
@@ -268,25 +266,20 @@ speed_collect:
 @fail:  sec
         rts
 
-; The payload left DOS unaware of the motor and overwrote its BAM buffer, so
-; initialize again. A disk DOS cannot read is only a note on the report; a drive
-; that stops answering is an error (C=1, printed).
-speed_resync:
-        jsr sector_init
-        bcc @ok
+; The payload leaves the spindle motor running and DOS knows nothing of it: switch it
+; off (bit 2 of VIA2 port B). Best effort; the next tool starts DOS afresh anyway.
+speed_motor_off:
+        SETPTR drv_addr, $1C00
         lda #1
-        sta dos_note
-        lda sector_state
-        cmp #3
-        bne @ok
-        jsr sp_msg
-.ifndef ROM16                    ; no room in the 16 KB ROM
-        PRINTLN " Failed after the test"
-.endif
-        jsr comm_fail
-        sec
-        rts
-@ok:    clc
+        jsr drv_read
+        bcs @r
+        lda drv_buf
+        and #$FB
+        pha
+        SETPTR drv_addr, $1C00
+        pla
+        jsr drv_poke
+@r:     clc
         rts
 
 ; 0 below limits, 1 within, 2 above, for event X.
@@ -558,12 +551,6 @@ speed_static:
         PRINT " Turns:"
         rts
 
-; What DOS said before the test, so a read problem is not mistaken for a speed one.
-speed_dosnote:
-        AT 0, 2
-        PRINTC C_YELL, " DOS: "
-        jmp print_stat
-
 ; The numbers and the status for the readings so far.
 speed_update:
         jsr speed_stats
@@ -735,6 +722,17 @@ speed_verdict:
 
 ; Rewrite the status area for code A.
 speed_status:
+        jsr speed_status_text
+        lda ev_count            ; readings but never a valid header: timed from raw blocks
+        beq @r
+        lda tot_valid
+        ora tot_valid+1
+        bne @r
+        AT 0, R_STAT+1
+        PRINTC C_GREY, " Timed from raw blocks, no headers"
+@r:
+        rts
+speed_status_text:
         pha
         ldx #R_STAT
         lda #R_STAT+6
@@ -780,19 +778,14 @@ speed_status:
 :       PRINT " Too fast"
         rts
 
-; Footer: what a key does now, and DOS's word after the test.
+; Footer: what a key does now.
 speed_footer:
         ldx #21
         lda #23
         jsr sp_clear
         lda running
         bne @run
-        lda dos_note
-        beq :+
-        AT 0, 21
-        PRINTC C_YELL, " DOS after test: "
-        jsr print_stat
-:       AT 0, 22                ; where select_return_wait prints
+        AT 0, 22                ; where select_return_wait prints
         rts
 @run:   AT 0, 22
         PRINTC C_GREY, {" ", X_STOPS}

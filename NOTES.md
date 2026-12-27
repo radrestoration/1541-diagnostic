@@ -67,13 +67,16 @@ memory); re-render after UI changes.
   `Y to start` above the result.
   `make vice-test` and `make rom16-test` passed 2026-12-03 before the v0.2 release.
 - 16 KB ROM build (2026-12-03, EasyFlash stays the main product with all features):
-  `make rom16` / `make rom16-test`. All features (1571 included); `-D ROM16` only changes
+  `make rom16` / `make rom16-test`. All features except the 1570/1571 pages (menu 6, 7, G, the
+  CIA payloads, the viewer's 1571 layout and the slow format's 70-track option; BAM side 2 and the
+  scan grid's 70-track layout are still in as dead weight); `-D ROM16` otherwise only changes
   the loader and start-up. `src/rom/boot16.s` ($E000) unpacks the resident part to $8000
   with $01=$36 (so it must be in the $E000 window); overlays are unpacked on demand with
   $01=$37 by a loader that sits below $A000; the program runs with $01=$35.
   `tools/mkrom16.py` places the chunks. Own packer (rad-tools `pack/lzrep.py`, once `tools/lzpack.py`) + unpacker
   `src/rom/unpack.inc` (replaced LZSA2: better ratio, smaller code, runs from ROM).
-  About 380 bytes free with all features (189 at $A000, 195 at $E000). Tried and rejected:
+  About 1.1 KB free since the 1571 pages left (2026-12-22: 263 at $A000, 828 at $E000; it was 37 and 13
+  before). Our own format (F) would need about 1.5 KB more. Tried and rejected:
   sharing repeated code (talk/untalk, seek-failed message, CIA ROM check) cost 18 packed
   bytes, as the packer already handles repeats: new features may break this build. Untested on hardware / One ROM.
 - ROM size, measured 2026-12-03 with LZSA2 (~/retro/tools/lzsa, `-f2 -r`): 25.0 KB of
@@ -188,10 +191,10 @@ Every bank mirrors bank 0's ROML so the NMI vector stays mapped while banking.
 
 | Bank | ROMH content | Runs at |
 |------|--------------|---------|
-| 0 | resident program (`$8000-$BFFF`; about 512 bytes free) | in place |
+| 0 | resident program (`$8000-$BFFF`; about 3.8 KB free, 2026-12-22) | in place |
 | 1 | drive RAM-test payloads (`$A000-$A3F7`), file overlay (`$B000-$BFFF`) | `$0900-$0CFF` (payloads), `$1000-$1FFF` |
-| 2 | main overlay: BAM, DOS format, alignment, error scan, 1571 mode, disk baseline (about 1.2 KB free) | `$1000-$2DFF` |
-| 3 | speed overlay: speed screen, drive payload, RPM arithmetic (about 3.6 KB free) | `$1000-$2FFF`; data at `$3000` |
+| 2 | main overlay: BAM, DOS format, alignment, error scan, 1571 mode, disk baseline (about 700 bytes free) | `$1000-$2DFF` |
+| 3 | speed overlay: speed screen, drive payload, RPM arithmetic (about 4.5 KB free) | `$1000-$2FFF`; data at `$3000` |
 
 The C64 RAM test overwrites all of these RAM areas, so every menu entry reloads its
 overlay. One RAM stub at `$C000` (`easy_load_bank`) selects the bank, copies, restores
@@ -290,11 +293,39 @@ the headers from the BAM's).
 **Speed payload** (`drive/speed.s`): learns the track and its sector count from the
 first good header, keeps an anchor header and a seen-set, records an event when the
 anchor sector returns with every other sector seen once, and counts bad blocks,
-duplicates, incomplete sets, sync and byte timeouts. Up to 18 events (24-bit period and
-end time) are left at `$0700`, the DOS BAM buffer, so the host re-initializes the disk
-afterwards. The UI (`src/speed.s`) runs 0.5 s bursts back to back (the payload is uploaded once, then
+duplicates, incomplete sets, sync and byte timeouts. Up to 10 events (24-bit period and
+end time) are left at `$07C4`, in the DOS BAM buffer. The host sends no DOS commands (no
+init, no head positioning); it only checks that no file is open, and at the end reads `$1C00` and
+pokes it back with the motor bit (bit 2) cleared. Other tools initialize the disk themselves.
+The speed zone (`$1C00` bits 5-6) is only set by DOS when it moves the head, so after a reset it
+may not match the track. With a wrong zone no header decodes and the raw-block path is all that is
+left, which can give readings of two turns or of a half. The payload therefore sets the zone itself:
+from the parameter at `$07C3` if the host asks (1-4 = zone+1), else from DOS's zero page `$22`,
+the track the head last reached (verified in the 325302-01/901229-05 ROM disassembly: the seek code
+subtracts the target from `$22`, and the zone routine at `$F342` uses the table at `$FED6`: tracks
+1-17 zone 3, 18-24 zone 2, 25-30 zone 1, 31+ zone 0). `$22` = 0 means DOS does not know: the zone is
+left alone. After five bursts with no reading and no valid header the host tries each zone in turn.
+A raw mark that returns after 330 ms or more is not a reading (a turn was missed).
+VICE decodes headers in any zone (the reading just scales), so `vice_1541.py` sets `$1C00` to
+track 18's zone through the monitor before the speed runs; the cycling is covered by the simulator. The code may run up to `$0773` (the target-header parameters at `$0770-$0773`
+are unused here; the decoder's scratch starts at `$0774`; linker area `drv.cfg` is larger
+than needed). The UI (`src/speed.s`) runs 0.5 s bursts back to back (the payload is uploaded once, then
 re-run with `drv_run_exec`), keeps the newest 32 readings and shows statistics over the last 10.
-The payload's spin-down mode and first-header timing are no longer used by the UI.
+The spin-down mode and the first-header time were removed to make room.
+
+*Raw-block timing* (`sig_block`): while no valid header has been seen in a burst, a block with
+sync whose header does not decode is identified by its eight raw bytes (the sector number of an
+Apple II address field is in byte 7). One is remembered as the mark; when the same bytes come round
+again after at least 65 ms (two 65.5 ms timer ticks) that is one turn. The same bytes sooner mean
+a block that repeats within a turn (the data field of every blank Apple II sector): it is dropped as
+a mark and the next block is taken.
+There are no block counts. The page says "Timed from raw blocks, no headers" when readings exist and
+no valid header was seen. Tested on the simulator (`test_speed_payload.py`, with a negative control
+for the 65 ms rule) and in VICE with a hand-made G64 (sync and non-1541 blocks, identical data
+fields): 300 RPM. First real-drive result (Apple-formatted disk, 2026-12-22): turns at about
+298 RPM with one reading in ten at 957 RPM (62.7 ms, a block identity recurring inside a turn),
+which the 65 ms rule removes; not re-tested on the real disk yet. The speed payload may now be as
+long as `$0773`; it is about 1.06 KB.
 
 **Active CIA test** failure bytes. Timer byte: `$01/$02` timer A count/underflow
 timeout, `$04/$08` timer B. Control byte: `$01/$02` missing A/B interrupt status,

@@ -31,7 +31,10 @@ def execute(tmp, name, steps, reads, image, timeout=180, drive_reads=None, extra
 
     stop("menu_wait")
     for key, symbol in steps:
-        if key is not None:
+        if isinstance(key, tuple):              # a raw monitor line
+            lines.append(key[0])
+            continue
+        elif key is not None:
             addr = labels["testkey"]
             value = ord(key) if isinstance(key, str) else key
             lines.append(f"f {addr:04x} {addr:04x} {value:02x}")
@@ -123,7 +126,9 @@ def main():
         speed_reads = {"ev_count": 1, "ev_rpm_lo": 32, "ev_rpm_hi": 32,
                        "sector_state": 1, "sector_data": 256, "n_rel": 1, "tot_valid": 2,
                        "tot_sync": 2}
-        run_a_while = [("S", "drv_run_exec")] + [(None, "drv_run_exec")] * 5 + [(" ", "speed_keys")]
+        # The drive's speed zone follows DOS's last seek, and a reset leaves it at 3 whatever
+        # track the head is on: put in what DOS would have set for track 18 (zone 2).
+        run_a_while = [(("f 8:1c00 8:1c00 44",), "menu_wait"), ("S", "drv_run_exec")] + [(None, "drv_run_exec")] * 5 + [(" ", "speed_keys")]
         for rpm in (30000, 27000, 31400):
             result = execute(tmp, "speed-%d" % rpm,
                              run_a_while + [("Q", "menu_wait"), ("V", "sector_loop"),
@@ -242,8 +247,8 @@ def main():
                         (b & 127 for b in result["screen"]))
         shown = "\n".join(shown[i:i + 40].rstrip() for i in range(0, 880, 40))
         print(shown, flush=True)
-        assert "Read track 35" in shown and "Pass 3 verify" in shown, shown
-        assert result["fp_pass"] == b"\x04" and result["fp_failed"] == b"\0", shown
+        assert "Read track 35" in shown and "Pass 2 of 2 verify" in shown, shown
+        assert result["fp_pass"] == b"\x03" and result["fp_failed"] == b"\0", shown
         listing = subprocess.run(["c1541", "-attach", str(stress_image), "-list"],
                                  check=True, stdout=subprocess.PIPE, text=True).stdout
         assert "diag-perf" in listing.lower() and "664 blocks free" in listing.lower(), listing
@@ -251,7 +256,7 @@ def main():
         data = stress_image.read_bytes()
         for track, offset in ((1, 0), (35, 666 * 256)):
             assert data[offset:offset + 256] == bytes(i ^ track for i in range(256)), track
-        print("PASS stress test: format, 32 KB file, three passes on tracks 35, 18 and 1",
+        print("PASS stress test: format, 32 KB file, two passes on tracks 35, 18 and 1",
               flush=True)
 
         # Our own format, on a disk that has never been formatted: every track must

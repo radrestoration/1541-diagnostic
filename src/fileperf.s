@@ -37,7 +37,7 @@ fp_last: .res 1                 ; last 256-byte page of the file
 fp_pass: .res 1
 fp_trk: .res 1
 
-STRESS_PASSES = 3
+STRESS_PASSES = 2
 
 .segment "FILEOVERLAY"
 file_performance:
@@ -453,6 +453,9 @@ fp_pass_label:
         PRINTC C_GREY, " Pass "
         lda fp_pass
         jsr vid_dec8
+        PRINT " of "
+        lda #STRESS_PASSES
+        jsr vid_dec8
         rts
 
 ; Write (A=$90) or read and compare (A=$80) every sector of the stress tracks.
@@ -495,7 +498,8 @@ fp_tracks:
         bne @differs
         inx
         bne :-
-@next:  jsr key_get
+@next:  jsr ui_tick              ; the spinner turns once a sector
+        jsr key_get
         bne @cancel
         inc sector
         jsr sector_count

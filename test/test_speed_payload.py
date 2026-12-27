@@ -33,7 +33,8 @@ class Drive:
 
     def __init__(self, m, period=lambda t: NOMINAL, rest_after_motor_off=False,
                  readable=lambda t, speed: True, drop=lambda rev, k: False,
-                 corrupt=lambda rev, k: False, sync=True, track=18, other_track=None):
+                 corrupt=lambda rev, k: False, sync=True, track=18, other_track=None,
+                 foreign=False):
         self.m = m
         self.track = track
         self.other_track = other_track
@@ -44,6 +45,7 @@ class Drive:
         self.drop = drop
         self.corrupt = corrupt
         self.sync_present = sync
+        self.foreign = foreign
         self.phase = 0.0
         self.last = m.cycles
         self.motor_on_at = None if not (m.m[0x1c00] & 4) else m.cycles
@@ -100,6 +102,13 @@ class Drive:
                         track = self.other_track
                     raw = block(sector, 7 if data else 8, track=track,
                                 corrupt=self.corrupt(rev, slot) and not data)
+                    if self.foreign:        # sync and eight bytes, but never a 1541 header
+                        raw = bytes((0xd5, 0xaa, 0xad if data else 0x96, sector, track,
+                                     sector ^ 0x55, 0xfe, 0xeb))
+                        if self.foreign == 3 and slot in (0, 5) and not data:  # alike
+                            raw = bytes((0xd5, 0xaa, 0x96, 3, track, 3 ^ 0x55, 0xfe, 0xeb))
+                        if data and self.foreign == 2:      # blank sectors: identical
+                            raw = bytes((0xd5, 0xaa, 0xad, 0x96, 0x96, 0x96, 0x96, 0x96))
                     if not self.readable(t, self.speed()):
                         raw = bytes(8)
                     self.latch = raw[index]
@@ -150,10 +159,11 @@ class Drive:
         return value
 
 
-def run(limit=70, mode=0, rest=2, irq=0, port=0x54, **kwargs):
+def run(limit=70, mode=0, rest=2, irq=0, port=0x54, dos_track=0, zone=0, **kwargs):
     m = Machine()
+    m.m[0x22] = dos_track                    # DOS's idea of the track the head is on
     m.m[0x300:0x300 + len(payload)] = payload
-    m.m[0x7c0:0x7c3] = bytes((mode, rest, limit))
+    m.m[0x7c0:0x7c4] = bytes((mode, rest, limit, zone))
     m.m[0x1c00] = port
     m.m[0x1c0c] = 0xa2
     m.m[0x180b] = 0x41
@@ -179,7 +189,7 @@ def summary(m):
 def events(m):
     out = []
     for i in range(m.m[0x790]):
-        e = m.m[0x700 + i * 6:0x706 + i * 6]
+        e = m.m[0x7c4 + i * 6:0x7ca + i * 6]
         out.append((e[0] | e[1] << 8 | e[2] << 16, e[3] | e[4] << 8 | e[5] << 16))
     return out
 
@@ -189,11 +199,10 @@ for period in (200_000, 222_222, 190_000, 210_526):
     for irq in (0, 1):
         m, d = run(period=lambda t, p=period: p, port=0x54, irq=irq)
         s, ev = summary(m), events(m)
-        assert s['events'] == 18, s
+        assert s['events'] == 10, s
         assert all(abs(p - period) <= 300 for p, _ in ev), (period, ev[:3])
         assert all(ev[i + 1][1] - ev[i][1] == ev[i + 1][0] for i in range(len(ev) - 1))
         assert s['flags'] == 4 and s['dup'] == 0 and s['inc'] == 0, s
-        assert s['first'] < period
         # Hardware state is restored; the motor stays on.
         assert m.m[0x1c0c] == 0xa2 and m.m[0x180b] == 0x41
         assert m.m[0x1806:0x1808] == bytes((0x34, 0x12))
@@ -205,7 +214,7 @@ print('PASS steady 285-316 RPM revolutions and register restoration')
 for track, count in ((1, 21), (18, 19), (25, 18), (31, 17)):
     m, d = run(track=track)
     s, ev = summary(m), events(m)
-    assert s['track'] == track and s['events'] == 18, (track, s)
+    assert s['track'] == track and s['events'] == 10, (track, s)
     assert all(abs(p - NOMINAL) <= 300 for p, _ in ev), (track, ev[:3])
 # Headers from two different tracks are not mixed into one revolution.
 m, d = run(limit=120, other_track=17)
@@ -217,7 +226,7 @@ print('PASS track and sector count are learned; foreign tracks are ignored')
 period = lambda t: NOMINAL * (1 + 0.01 * math.sin(t / 700_000))
 m, d = run(period=period)
 ev = events(m)
-assert len(ev) == 18
+assert len(ev) == 10
 lo, hi = min(p for p, _ in ev), max(p for p, _ in ev)
 assert hi - lo > 1500 and 190_000 < lo < hi < 210_000, (lo, hi)
 print('PASS wobble: min %d max %d cycles' % (lo, hi))
@@ -237,36 +246,58 @@ print('PASS dropped and corrupt headers restart the attempt')
 # --- No disk, wrong ID, absent byte-ready.
 m, d = run(limit=20, sync=False)
 s = summary(m)
-assert s['events'] == 0 and s['valid'] == 0 and s['sync'] > 5 and s['first'] == 0xffffff, s
+assert s['events'] == 0 and s['valid'] == 0 and s['sync'] > 5, s
 assert s['track'] == 0
 assert s['end'] >= 20 * 65536
 print('PASS no disk reports distinct counters and ends on time')
 
 # --- The motor was already running or was started by the payload.
-m, d = run(mode=0, port=0x50)
+m, d = run(port=0x50)
 assert summary(m)['flags'] == 0
-m, d = run(mode=0, port=0x54)
+m, d = run(port=0x54)
 assert summary(m)['flags'] == 4
-m, d = run(mode=1, port=0x54, rest=3, limit=30)
-assert summary(m)['flags'] == 0
-assert d.port_writes[0] & 4 == 0 and d.port_writes[1] & 4, d.port_writes
-print('PASS motor entry flag and stop/start sequence')
-
-# --- Spin-up from rest: unreadable below 90% speed, measured afterwards.
-tau = 450_000
-ramp = lambda t: NOMINAL / max(1e-3, 1 - math.exp(-t / tau))
-m, d = run(mode=1, rest=2, limit=90, period=ramp,
-           readable=lambda t, speed: speed >= 0.9)
-s, ev = summary(m), events(m)
-assert s['events'] == 18, s
-assert s['first'] > tau * 2.0, s            # nothing readable until about 2.3 tau
-assert ev[0][0] > NOMINAL and ev[-1][0] < 1.01 * NOMINAL / 0.99, (ev[0], ev[-1])
-assert all(ev[i][0] >= ev[i + 1][0] - 400 for i in range(len(ev) - 1)), ev
-assert s['bad'] + s['sync'] + s['byte'] >= 0
-print('PASS spin-up from rest: first header at %d cycles, %d revolutions' % (s['first'], len(ev)))
+print('PASS motor entry flag')
 
 # --- A burst is bounded by its length even when nothing can be read.
 m, d = run(limit=5, readable=lambda t, speed: False)
 s = summary(m)
 assert s['events'] == 0 and 5 * 65536 <= s['end'] < 7 * 65536, s
 print('PASS burst length bound')
+
+# --- The speed zone: asked for by the host, else taken from the track DOS says the head is on.
+def zone_bits(**kw):
+    m, d = run(limit=1, readable=lambda t, speed: False, **kw)
+    return m.m[0x1c00] & 0x60
+for track, bits in ((1, 0x60), (17, 0x60), (18, 0x40), (24, 0x40), (25, 0x20), (30, 0x20), (31, 0), (35, 0)):
+    assert zone_bits(dos_track=track, port=0x14) == bits, track
+assert zone_bits(dos_track=0, port=0x74) == 0x60 and zone_bits(dos_track=0, port=0x14) == 0   # unknown: unchanged
+for zone, bits in ((1, 0), (2, 0x20), (3, 0x40), (4, 0x60)):
+    assert zone_bits(dos_track=1, zone=zone) == bits, zone                                  # the host's choice wins
+print('PASS speed zone from the host or the track DOS reports')
+
+# --- A disk with sync but no 1541 headers (an Apple II disk, say): each block's raw
+# bytes identify it, and one turn is the return of the same bytes after the others.
+for period in (200_000, 222_222, 190_000):
+    m, d = run(period=lambda t, p=period: p, foreign=True, limit=40)
+    s, ev = summary(m), events(m)
+    assert s['valid'] == 0 and s['bad'] > 50, s
+    assert len(ev) >= 5 and all(abs(p - period) <= 300 for p, _ in ev), (period, s, ev)
+# A blank disk: every data field the same, only the address fields differ.
+for foreign in (2,):
+    m, d = run(foreign=foreign, limit=40)
+    s, ev = summary(m), events(m)
+    assert s['valid'] == 0 and len(ev) >= 5 and all(abs(p - NOMINAL) <= 300 for p, _ in ev), (s, ev)
+# Two address fields that look alike part-way round the turn do not give a short reading.
+m, d = run(foreign=3, limit=60)
+s, ev = summary(m), events(m)
+assert len(ev) >= 5 and all(abs(p - NOMINAL) <= 300 for p, _ in ev), (s, ev)
+# Blocks that go missing are not mistaken for a longer turn.
+rng = random.Random(7)
+lost = {(r, k) for r in range(60) for k in range(19) if rng.random() < 0.08}
+m, d = run(limit=120, foreign=True, drop=lambda r, k: (r, k) in lost)
+s, ev = summary(m), events(m)
+assert len(ev) >= 3 and all(abs(p - NOMINAL) <= 300 for p, _ in ev), (s, ev)   # never two turns
+# An unreadable disk (identical blocks) and a formatted one never use this.
+m, d = run(limit=5, readable=lambda t, speed: False)
+assert summary(m)['events'] == 0
+print('PASS raw-block timing on a disk without valid headers')

@@ -3,7 +3,7 @@
 .include "../inc/hw.inc"
 
 .export vid_init, vid_cls, vid_putc, vid_pstr, vid_bol, vid_hex, vid_nl, vid_goto, vid_clrline
-.export vid_dec8, vid_dot, vid_undot
+.export vid_dec8, vid_dot, vid_undot, vid_spin
 .exportzp vid_row, vid_col, vid_color, vid_top, vid_rev
 
 .segment "ZEROPAGE"
@@ -21,6 +21,7 @@ dot_n:     .res 1       ; progress dots on screen, 0 = none
 dot_row:   .res 1
 dot_col:   .res 1
 tmp3:      .res 1
+spin_i:    .res 1       ; spinner frame
 
 .segment "CODE"
 
@@ -69,10 +70,14 @@ vid_cls:
         sta vid_col
         rts
 
-; A=col X=row
+; A=col X=row. Rows 0-21 are the page's own and sit one below the banner on row 0;
+; rows 22-24 (prompt, drive line, status) are the screen's.
 vid_goto:
         sta vid_col
-        stx vid_row
+        cpx #22
+        bcs :+
+        inx
+:       stx vid_row
         rts
 
 ; dp -> screen address of (vid_row, 0), sp -> colour RAM address
@@ -207,6 +212,42 @@ vid_dot:
         sta dot_n
 @r:     pla
         rts
+
+; A spinner in the cell at the cursor (the cursor does not move): each call shows the next
+; of four quarter blocks going round. Like the dots it is erased by whatever is printed
+; next. Preserves A, X, Y.
+vid_spin:
+        pha
+        jsr undot
+        txa
+        pha
+        tya
+        pha
+        lda vid_col
+        sta dot_col
+        lda vid_row
+        sta dot_row
+        lda #1
+        sta dot_n
+        jsr calc_addr
+        ldx spin_i
+        inx
+        txa
+        and #3
+        sta spin_i
+        tax
+        ldy vid_col
+        lda spin_glyph,x
+        sta (dp),y
+        lda vid_color
+        sta (sp),y
+        pla
+        tay
+        pla
+        tax
+        pla
+        rts
+spin_glyph: .byte $7E, $7C, $6C, $7B    ; top left, top right, bottom right, bottom left
 
 ; Blank the progress dots; the cursor goes back if it is still just after them.
 ; Preserves A, X, Y.

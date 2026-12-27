@@ -15,7 +15,7 @@
 .include "../inc/drive.inc"
 
 .include "../inc/print.inc"
-.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline, vid_dot, vid_undot
+.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline, vid_dot, vid_undot, vid_spin
 .importzp vid_row, vid_col, vid_color, vid_top, vid_rev
 .import iec_init, iec_lines, iec_delay_ms
 .importzp iec_err, timer_bad
@@ -33,7 +33,9 @@
 .import sector_viewer, disk_scan, disk_directory, slow_format, disk_validate, disk_performance, sector_check_buffers
 .import disk_format, disk_bam, fast_format, alignment_check, file_performance, reverse_knock, head_step, head_step_done, step_active
 .import speed_test
+.ifndef ROM16
 .import disk_scan_1571, pl_ciatest, pl_ciatest_end
+.endif
 .importzp sector_state
 .import drv_run_set, drv_write_set, drv_seek
 
@@ -67,7 +69,9 @@ ovl_pages: .res 1
 ; to press menu/function keys (our keyboard scan bypasses the KERNAL).
 .export end_passed, end_done, end_failed, end_stopped
 .export bl_wait, menu_wait, ui_tick, head_loop, draw_screen, page_title, sel_present, command_loop, command_confirm
+.ifndef ROM16
 .export mode1571_loop, cia_wait, cia_active_prompt, cia_active_confirm, cia_active_wait
+.endif
 .export baseline_half, head_mech, select_drive_key, probe_all
 .export mech_result, baseline_skipped, run_baseline_disk, head_seek
 .export head_unknown, head_unknown_comm, print_digit_hint, res_pos, res_fail_text, print_quit_prompt, buffers_ready_res
@@ -161,25 +165,28 @@ start:
         jmp menu_wait
 draw_menu:
         jsr draw_screen
-        PRINTLNC2 C_CYAN, "Rad Restoration 1541 Diagnostic v0.4"
+        jsr vid_nl              ; a gap under the banner
         PRINTLNC C_WHITE, {" ", $90+C_WHITE, "B", $80+C_WHITE, "aseline (no disk needed)"}
         PRINTLN {" Baseline (disk ", $90+C_WHITE, "r", $80+C_WHITE, "equired)"}
-        PRINTLN {" ", $90+C_WHITE, "H", $80+C_WHITE, "ead exerciser"}
+        PRINTLN {" ", $90+C_WHITE, "D", $80+C_WHITE, "irectory"}
         PRINTLN {" ", $90+C_WHITE, "S", $80+C_WHITE, "peed test"}
+        PRINTLN {" ", $90+C_WHITE, "A", $80+C_WHITE, "lignment check"}
+        PRINTLN {" ", $90+C_WHITE, "W", $80+C_WHITE, "rite stress test (destructive)"}
+        jsr vid_nl
+        PRINTLN {" ", $90+C_WHITE, "H", $80+C_WHITE, "ead exerciser"}
         PRINTLN {" Sector ", $90+C_WHITE, "v", $80+C_WHITE, "iewer"}
         PRINTLN {" Disk ", $90+C_WHITE, "e", $80+C_WHITE, "rror scan"}
         PRINTLN {" ", $90+C_WHITE, "T", $80+C_WHITE, "imed disk read"}
-        PRINTLN {" ", $90+C_WHITE, "D", $80+C_WHITE, "irectory"}
-        PRINTLN {" ", $90+C_WHITE, "A", $80+C_WHITE, "lignment check"}
-        PRINTLN {" ", $90+C_WHITE, "W", $80+C_WHITE, "rite stress test (destructive)"}
         PRINTLN {" Disk BA", $90+C_WHITE, "M", $80+C_WHITE, ""}
         PRINTLN {" ", $90+C_WHITE, "F", $80+C_WHITE, "ormat"}
         PRINTLN {" Va", $90+C_WHITE, "l", $80+C_WHITE, "idate disk (destructive)"}
         PRINTLN {" Send DOS ", $90+C_WHITE, "c", $80+C_WHITE, "ommand"}
+.ifndef ROM16                    ; the 16 KB ROM has no 1570/1571 pages
         jsr vid_nl
         PRINTLN {" ", $90+C_WHITE, "6", $80+C_WHITE, "526 CIA timers (1570/1571)"}
         PRINTLN {" 15", $90+C_WHITE, "7", $80+C_WHITE, "1 mode and side"}
         PRINTLN {" ", $90+C_WHITE, "G", $80+C_WHITE, "  Scan 1571 two-sided disk"}
+.endif
         rts
 menu:
         jsr draw_menu
@@ -212,11 +219,13 @@ menu_wait:
         jsr easy_load_overlay
         jsr disk_scan
         jmp menu
+.ifndef ROM16                    ; no 1571 pages in the 16 KB ROM
 :       cmp #'G'
         bne :+
         jsr easy_load_overlay
         jsr disk_scan_1571
         jmp menu
+.endif
 :       cmp #'T'
         bne :+
         jsr disk_performance
@@ -263,6 +272,7 @@ menu_wait:
         jsr easy_load_overlay
         jsr slow_format
         jmp menu
+.ifndef ROM16                    ; no 1571 pages in the 16 KB ROM
 :       cmp #'7'
         bne :+
         jsr easy_load_overlay
@@ -272,6 +282,7 @@ menu_wait:
         bne :+
         jsr cia_diagnostic
         jmp menu
+.endif
 :       jsr select_drive_key
         jcs menu
         jmp @key
@@ -306,6 +317,7 @@ select_drive_key:
 
 nmi:    rti
 
+.ifndef ROM16                    ; no 1571 pages in the 16 KB ROM
 .segment "OVERLAY"
 ; Explicit operator choice: do not infer a 1571 from an unknown ROM.
 mode1571:
@@ -367,8 +379,10 @@ mode_1571: .byte "U0>M1"
 mode_1541: .byte "U0>M0"
 mode_side0: .byte "U0>H0"
 mode_side1: .byte "U0>H1"
+.endif
 .segment "CODE"
 
+.ifndef ROM16                    ; no 1571 pages in the 16 KB ROM
 ; Verify both ROM halves before reading CIA registers, since the 1571CR
 ; has a different, reduced interface in place of a full 6526.
 cia_diagnostic:
@@ -589,6 +603,7 @@ cia_title:
         PAGE "1570/1571 CIA Timer Observation"
         rts
 
+.endif
 ; Commands are deliberately not interpreted: the confirmation is required for
 ; every command because even innocuous-looking DOS commands can alter media.
 command_console:
@@ -709,11 +724,13 @@ draw_screen:
         COLOR C_GREY
         jsr vid_cls
         jsr draw_footer
-        lda #1
-        sta vid_top
         lda #0
-        ldx #0
-        jmp vid_goto
+        sta vid_col
+        sta vid_row             ; the banner is on every page
+        PRINTLNC C_CYAN, "Rad Restoration 1541 Diagnostic v0.4"
+        lda #2
+        sta vid_top
+        rts
 
 ; Preserve content cursor and colors while updating the fixed footer.
 draw_footer:
@@ -871,12 +888,15 @@ scan:
         lda #0
         sta prevfound
         sta stable
+        lda #C_MID              ; light grey border while probing
+        sta VIC_BORDER
 @again: lda #0
         sta scanbits
         sta idx
         lda #8
         sta tp
-@d:     lda tp
+@d:     jsr probe_spin          ; the status line turns while the drives are probed
+        lda tp
         jsr drv_probe
         bcs @next
         ldx idx
@@ -911,10 +931,32 @@ scan:
 @wait:  sta prevfound
         dec tries
         beq @done
-        ldx #250
+        ldx #125
+        jsr iec_delay_ms
+        jsr probe_spin
+        ldx #125
         jsr iec_delay_ms
         jmp @again
-@done:  rts
+@done:  lda #0
+        sta VIC_BORDER
+        rts
+
+; One step of the spinner at the end of "Scanning units 8-11" on the status line.
+probe_spin:
+        lda vid_row
+        pha
+        lda vid_col
+        pha
+        lda #20
+        ldx #24
+        stx vid_row
+        sta vid_col
+        jsr vid_spin
+        pla
+        sta vid_col
+        pla
+        sta vid_row
+        rts
 
 ; Probe the four drives and read each answering drive's DOS status line.
 probe_all:
@@ -1003,8 +1045,8 @@ print_mmss:
         lda $DC09
         jmp vid_hex             ; seconds (BCD)
 
-; ui_tick: called from long waits, one dot per call as a sign of life
-ui_tick = vid_dot
+; ui_tick: called from long waits, one spinner step per call as a sign of life
+ui_tick = vid_spin
 
 ; ---------------------------------------------------------------------------
 ; Baseline tests (B: no disk needed, R: disk required). Each check prints a
@@ -1231,21 +1273,36 @@ select_return_wait:
         clc
 @r:     rts
 
-; The last line of a test or action.
+; The last line of a test or action. Under the banner a page has one row fewer: if a
+; result already stands on the last row above the prompt, the verdict goes beside it
+; instead of on a new row that would scroll the page.
+end_bol:
+        lda vid_col
+        beq @r
+        cmp #31
+        bcs @new
+        lda vid_row
+        cmp #PROMPT_ROW-1
+        bne @new
+        lda #31
+        sta vid_col
+@r:     rts
+@new:   jmp vid_nl
+
 end_passed:
-        jsr vid_bol
+        jsr end_bol
         PRINTLNC C_GREEN, " Passed"
         rts
 end_done:
-        jsr vid_bol
+        jsr end_bol
         PRINTLNC C_GREEN, " Done"
         rts
 end_failed:
-        jsr vid_bol
+        jsr end_bol
         PRINTLNC C_RED, " Failed"
         rts
 end_stopped:
-        jsr vid_bol
+        jsr end_bol
         PRINTLNC C_YELL, " Stopped"
         rts
 
@@ -1280,7 +1337,7 @@ print_quit_prompt:
 ; returns to (cleared) when the next lines might not fit.
 log_room:
         ldx vid_row
-        cpx #PROMPT_ROW-3
+        cpx #PROMPT_ROW-2          ; (rows are one lower under the banner)
         bcc @r
         sta log_first
         sta log_row
@@ -2099,9 +2156,11 @@ pl_viatest_end:
 pl_led:
         .incbin "../build/led.bin"
 pl_led_end:
+.ifndef ROM16                    ; no 1571 pages in the 16 KB ROM
 pl_ciamon:
         .incbin "../build/ciamon.bin"
 pl_ciamon_end:
+.endif
 pl_mech:
         .incbin "../build/mech.bin"
 pl_mech_end:

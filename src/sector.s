@@ -31,7 +31,9 @@
 .export sector_viewer, sector_loop, sector_data, disk_scan, scan_sector, scan_wait
 .export disk_directory, directory_loop, dir_wait
 .exportzp dir_bad, dir_opened, dir_eof, dir_count, badlo, badhi
+.ifndef ROM16
 .export disk_scan_1571
+.endif
 .ifdef ROM16
 disk_format = slow_format       ; the 16 KB ROM has no room for our own format
 .export disk_format
@@ -51,11 +53,13 @@ disk_format = slow_format       ; the 16 KB ROM has no room for our own format
 .export alignment_table_next
 .export align_read_track, align_center
 .exportzp align_done
+.ifndef ROM16
 .export pl_ciatest, pl_ciatest_end
+.endif
 
 
-; Content rows 1-21 hold entries; row 22 holds the page prompt.
-DIR_LINES = 20
+; Content rows 2-21 hold entries (row 0 is the banner, row 1 the title); row 22 holds the page prompt.
+DIR_LINES = 19
 
 .segment "ZEROPAGE"
 track:  .res 1
@@ -179,7 +183,11 @@ sector_draw:
         jsr vid_dec8
         PRINTLN "/4"
         PRINTLNC C_GREY, " T/U track  S/A sector  R read"
+.ifdef ROM16
+        PRINTLN " N/- page"
+.else
         PRINTLN " N/- page  M layout"
+.endif
         jsr print_quit_prompt
         lda state
         cmp #1
@@ -291,7 +299,11 @@ sector_loop:
         and #3
         sta page
         jmp sector_draw
-@mode:  cmp #'M'
+@mode:
+.ifdef ROM16                    ; no 1571 layout in the 16 KB ROM
+        rts
+.else
+        cmp #'M'
         beq :+
         rts
 :
@@ -309,6 +321,7 @@ sector_loop:
         lda #35
         sta track
         jmp @track_changed
+.endif
 
 ; Standard 1541-format sectors per track.
 sector_count:
@@ -1200,7 +1213,7 @@ align_count:
         jsr vid_putc
         lda align_bad
         jsr vid_dec8
-        PRINTLN " bad tracks"
+        PRINT " bad tracks"
         sec
         rts
 @none:  clc
@@ -1477,9 +1490,11 @@ alignment_table_percent:
 align_payload:
         .incbin "../build/align.bin"
 align_payload_end:
+.ifndef ROM16
 pl_ciatest:
         .incbin "../build/ciatest.bin"
 pl_ciatest_end:
+.endif
 .segment "CODE"
 
 ; Unsigned 16-bit decimal, without leading zeroes.
@@ -1760,7 +1775,9 @@ slow_format:
         PRINTLNC C_GREY, " DOS formats it, then every sector is"
         PRINTLN " read back, track by track"
         PRINTLNC C_WHITE, " Y to start, 35 tracks"
+.ifndef ROM16
         PRINTLN " B to start, 70 tracks (1571)"
+.endif
         jsr print_quit_prompt
 format_confirm:
         jsr key_wait
@@ -1769,9 +1786,11 @@ format_confirm:
         ldx #35
         cmp #'Y'
         beq format_begin
+.ifndef ROM16
         ldx #70
         cmp #'B'
         beq format_begin
+.endif
         cmp #'Q'
         bne format_confirm
         rts
@@ -2020,9 +2039,11 @@ disk_scan:
         lda #35
         sta track_limit
         jmp scan_setup
+.ifndef ROM16
 disk_scan_1571:
         lda #70
         sta track_limit
+.endif
 scan_setup:
         jsr scan_title
         jsr sel_present
@@ -2116,16 +2137,25 @@ scan_report:
         PRINT " job $"
         lda scan_fj
         jsr vid_hex
-@end:   jsr vid_nl
+@end:                           ; the verdict goes on the same row: the page has no spare one
 @stop:  pla
         beq :+
-        jsr end_stopped
+        jsr scan_verdict
+        PRINTLNC C_YELL, " Stopped"
         jmp scan_wait
-:       lda badlo
+:       jsr scan_verdict
+        lda badlo
         ora badhi
-        bne scan_failed
-        jsr end_passed
+        bne @bad
+        PRINTLNC C_GREEN, " Passed"
         jmp scan_wait
+@bad:   PRINTLNC C_RED, " Failed"
+        jmp scan_wait
+scan_verdict:
+        lda #31
+        ldx #20
+        jmp vid_goto
+
 scan_failed:
         jsr end_failed
 scan_wait:

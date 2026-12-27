@@ -93,7 +93,7 @@ Drive  08   09   10   11   Probe       <- row 23: drive selector (fixed)
   key stops it. The DOS command console's entry line keeps STOP as its exit.
 - **Function keys:** the C64's F2/F4/F6/F8 are Shift+F1/F3/F5/F7; the head exerciser
   lists them by their F-number.
-- Progress dots show while the drive is busy and are erased when the result prints.
+- A small spinner turns while the drive is busy and is erased when the result prints.
 - Confirmation pages have a red warning and a white *Y to start* (or *Y to send*) line.
 - A test or action ends with one line: **Passed**, **Done**, **Failed** or **Stopped**.
 - Step results use **OK / Fail / Skipped / Done** in a fixed column. *Done* means a command
@@ -154,9 +154,12 @@ motor is not stopped first, so a drive that is still spinning up shows its low r
 rather than being given up on. A 1541 has no index sensor, so a revolution is the
 interval between two sightings of the same sector header with every other sector of the
 track seen exactly once in between; a missed or duplicate header restarts the attempt.
-Readings below 200 RPM are left out of the figures. It needs no working DOS (DOS only
-parks the head on track 18; if it cannot read the disk the test goes on and the page
-shows what DOS reported, so a read problem is not mistaken for a speed problem). While
+Readings below 200 RPM are left out of the figures. On a disk with sync marks but no 1541
+headers (an Apple II disk, say) it times a turn from the return of the same raw block and says
+so ("Timed from raw blocks, no headers"); a blank or
+unformatted disk with no sync at all still cannot be measured. It sends the drive no DOS commands: it
+starts the motor itself, measures whatever track the head is on and switches the motor
+off at the end, so a disk DOS cannot read does not matter. While
 nothing can be measured it shows header, no-sync and bad-block counts with a hint (no
 sync suggests no disk, a stopped motor or a read-electronics fault). The limits are
 fixed at 295.0-305.0 RPM.
@@ -199,7 +202,7 @@ format: DOS format, then reads every sector back, **Y** for 35 tracks
 (683 sectors) or **B** for 70 (1366, 1571). The read pass shows the error scan's track grid,
 each track turning OK as it passes; it stops on the first failure (marked `!!`). *L* is DOS validate. *W* is the *stress test*, which takes several
 minutes and erases the disk: a full format; a 32 KB file (`DIAG-PERF`) written, read back, compared and
-scratched (the scratch removes every file with that exact name); DOS reads timed on tracks 1 and 35; then three passes that write every sector of tracks 35, 18 (not its BAM and
+scratched (the scratch removes every file with that exact name); DOS reads timed on tracks 1 and 35; then two passes ("Pass 1 of 2", write then verify, with a spinner showing it is still working) that write every sector of tracks 35, 18 (not its BAM and
 first directory sector) and 1, read them back and compare. It stops at the first failure.
 The disk is formatted by the drive under test, so a misaligned drive can still pass: check
 alignment separately (A). *C* sends any DOS command you type (up to 32 characters; F3
@@ -303,7 +306,9 @@ See [NOTES.md](NOTES.md) for how it works and for the hard-won protocol facts.
 ## 16 KB ROM build
 
 `make rom16` builds a version to run from the C64's ROM sockets, for example on a One ROM,
-instead of from a cartridge. It has the same features as the EasyFlash cartridge.
+instead of from a cartridge. It has the features of the EasyFlash cartridge except the
+1570/1571 pages (6, 7, G), the 70-track slow format and the viewer's 1571 layout, and F is the
+slow format (see Format).
 
 | File | Replaces |
 |---|---|

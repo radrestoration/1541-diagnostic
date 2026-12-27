@@ -49,12 +49,40 @@ simulator and in VICE; treat real-drive results as observations rather than verd
 - Menu: the command letter is shown inverted, inside the name where it fits (**B**aseline,
   Disk **e**rror scan, Send DOS **c**ommand ...). The 1570/1571 entries are now in the
   order 6, 7, G. Stress test is "Write stress test".
+- **Speed test on disks without 1541 headers.** When no valid header can be read but the drive
+  sees sync marks (an Apple II disk, say), a turn is timed from the return of the same raw
+  block, and the page says "Timed from raw blocks, no headers". Formatted disks are measured
+  as before. A disk with no sync at all (blank, no disk) still reads
+  "No sync". The payload lost its unused spin-down mode and first-header time to make room.
 - Disk initialize waits up to about 15 s (was 2 s) for the drive. A disk the drive cannot read (an
   Apple-formatted one, say) keeps it retrying and deaf to the bus, which was reported as
   "Communication failed (err 02)" on every page that starts by initializing the disk.
-- Speed test: a communication failure now says when it happened (starting the disk, during the
-  test, or after it), next to the error code. Not in the 16 KB ROM (no room).
-- LED test: shows ON, OFF, ON (about 2 s each) in the result column, then OK, instead of dots.- The file performance test is gone: the stress test is now `W` on its own, and does
+- Speed test no longer sends DOS commands (no initialize, no head move, no initialize afterwards)
+  and has no separate "DOS:" lines: the drive's status is the one on the bottom line. The motor is
+  switched off when the test ends. Raw-block timing keeps its first mark for the whole burst, so it
+  settles faster. If nothing at all is read for five bursts the drive's speed zone is tried in
+  turn (DOS sets it only when it moves the head, so it can be wrong after a reset).
+- Speed test: the payload sets the speed zone from the track DOS says the head is on, so readings
+  no longer depend on whatever zone DOS last used (a wrong zone left only the raw-block path, which
+  could give 150 RPM or very high figures on a real disk). Raw-block readings of two turns are no
+  longer accepted.
+- While the drives are probed (start-up and P) the border is light grey and a spinner turns at the
+  end of "Scanning units 8-11" on the status line, so a slow probe does not look like a hang. The
+  border is black again afterwards.
+- Progress dots are now a spinner (four quarter blocks going round) everywhere the tools wait: the
+  probe, formats, the stress test's sectors and the other long DOS waits.
+- Stress test: two passes instead of three, each step labelled "Pass 1 of 2 write" / "verify".
+- Menu order: Baseline (both), Directory, Speed test, Alignment check, Write stress test; then the
+  rest (head exerciser, viewer, error scan, timed read, BAM, format, validate, DOS command); the
+  1570/1571 entries stay on their own at the end.
+- The banner ("Rad Restoration 1541 Diagnostic v0.4") is on every page; page titles and content
+  sit one row lower. To make room the error scan and alignment check put their verdict (Passed,
+  Failed, Stopped) beside the result line, and the directory shows 19 entries a page.
+- LED test: shows ON, OFF, ON (about 2 s each) in the result column, then OK, instead of dots.
+- The 16 KB ROM no longer has the 1570/1571 pages (6, 7, G), the 70-track slow format or the
+  viewer's 1571 layout. That freed about 1.1 KB, which went to the speed test's raw-block
+  timing and messages. The EasyFlash cartridge is unchanged.
+- The file performance test is gone: the stress test is now `W` on its own, and does
   the file write/read/scratch (32 KB) and the timed reads of tracks 1 and 35 itself.
   It asks for confirmation as it erases the disk.
 - The slow format moved from F to Z. DOS format (K) is unchanged and still
@@ -66,7 +94,8 @@ simulator and in VICE; treat real-drive results as observations rather than verd
 - The 2% fast-motor allowance and the timing of F have not been checked on real drives.
 - In VICE, K, Z and the stress test on a write-protected image show 21 (read error)
   where a real drive should say 26 (write protect).
-- The 16 KB ROM has no room left (21 bytes at $A000) and keeps the slow format on F.
+- The 16 KB ROM keeps the slow format on F (our own format needs about 1.5 KB more) and has
+  about 1.1 KB free.
 
 ## v0.2.0 - 2026-12-03
 

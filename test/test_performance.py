@@ -19,7 +19,7 @@ def screen(m):
     rows = []
     for row in range(25):
         text = ''
-        for b in m.m[0x400 + row * 40:0x400 + (row + 1) * 40]:
+        for b in m.m[0x400 + (row + (row < 22)) * 40:0x400 + (row + (row < 22) + 1) * 40]:
             c = b & 0x7f
             text += '@' if c == 0 else chr(0x60 + c) if 1 <= c <= 26 else chr(c) if 32 <= c < 0x60 else '?'
         rows.append(text.rstrip())

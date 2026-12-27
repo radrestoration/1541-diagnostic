@@ -20,7 +20,7 @@ def screen(m):
     rows = []
     for row in range(25):
         text = ''
-        for b in m.m[0x400 + row * 40:0x400 + (row + 1) * 40]:
+        for b in m.m[0x400 + (row + (row < 22)) * 40:0x400 + (row + (row < 22) + 1) * 40]:
             c = b & 0x7f
             text += '@' if c == 0 else chr(0x60 + c) if 1 <= c <= 26 else chr(c) if 32 <= c < 0x60 else '?'
         rows.append(text.rstrip())
@@ -208,8 +208,8 @@ assert any(row.startswith(' Read track 1 ') and row.endswith('00:00.0') for row 
 assert any(row.startswith(' Read track 35') and row.endswith('00:00.0') for row in rows), rows
 one_pass = ([(35, s) for s in range(17)] + [(18, s) for s in range(2, 19)] +
             [(1, s) for s in range(21)])
-assert writes == one_pass * 3, writes[:5]
-assert any(row.startswith(' Pass 3 verify') and row.endswith('00:00.0') for row in rows), rows
+assert writes == one_pass * 2, writes[:5]
+assert any(row.startswith(' Pass 2 of 2 verify') and row.endswith('00:00.0') for row in rows), rows
 assert any(row == ' Passed' for row in rows), rows
 writes.clear()
 _, _, _, _, rows = run(bad_data=(18, 4))
@@ -218,7 +218,7 @@ assert any(row == ' Byte $00 wrote $16 read $17' for row in rows), rows
 assert any(row == ' Bytes differing: 2' for row in rows), rows
 assert any(row.startswith(' After 00:00.0') for row in rows), rows
 assert ' Failed' in rows, rows
-assert writes == one_pass and not any('Pass 2' in row for row in rows), rows
+assert writes == one_pass and not any('Pass 2 of' in row for row in rows), rows
 writes.clear()
 _, _, _, _, rows = run(write_error=(35, 0))
 assert writes == [(35, 0)] and any('Track 35 sector 0 job $03 no sync' in row for row in rows), rows
