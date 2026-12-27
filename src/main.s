@@ -727,7 +727,7 @@ draw_screen:
         lda #0
         sta vid_col
         sta vid_row             ; the banner is on every page
-        PRINTLNC C_CYAN, "Rad Restoration 1541 Diagnostic v0.4"
+        PRINTLNC C_CYAN, "Rad Restoration 1541 Diagnostic v0.5"
         lda #2
         sta vid_top
         rts

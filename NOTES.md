@@ -6,9 +6,9 @@ User-facing description, safety notes, verification status and the to-do list ar
 
 ## Handover (2026-12-03)
 
-**State.** Version 0.4, menu title `v0.4`, release tag `v0.4.0` (v0.2.0 is the
-previous release). `make release` / `make publish TAG=v0.4.0` (`DRY=1` to preview) need a
-committed tree and the `## v0.4.0` section of `CHANGELOG.md`. The release zip holds the
+**State.** Version 0.5, menu title `v0.5`, release tag `v0.5.0` (v0.2.0 is the
+previous release). `make release` / `make publish TAG=v0.5.0` (`DRY=1` to preview) need a
+committed tree and the `## v0.5.0` section of `CHANGELOG.md`. The release zip holds the
 CRT, the three 16 KB ROM images, README and licence.
 
 **User preferences.** Do not stage or commit anything unless asked. Keep replies short.

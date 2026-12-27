@@ -4,10 +4,10 @@
 `## vX.Y.Z[-rcN]` section below as the GitHub release notes, so add the section
 (heading plus text) before publishing. Keep unreleased work under `## Unreleased`.
 
-## v0.4.0 - 2026-12-19
+## v0.5.0 - 2026-12-27
 
-Third release (there is no v0.3). The stress test is now on its own, F is our own track-by-track
-format, and failures say much more about what went wrong. As before it is tested on a 6502
+Fourth release (there is no v0.3 or v0.4; the notes cover everything since v0.2.0). The
+stress test is now on its own, F is our own track-by-track format, and failures say much more about what went wrong. As before it is tested on a 6502
 simulator and in VICE; treat real-drive results as observations rather than verdicts.
 
 ### New
@@ -69,13 +69,13 @@ simulator and in VICE; treat real-drive results as observations rather than verd
 - While the drives are probed (start-up and P) the border is light grey and a spinner turns at the
   end of "Scanning units 8-11" on the status line, so a slow probe does not look like a hang. The
   border is black again afterwards.
-- Progress dots are now a spinner (four quarter blocks going round) everywhere the tools wait: the
+- Progress dots are now a spinner (| / - \ going round) everywhere the tools wait: the
   probe, formats, the stress test's sectors and the other long DOS waits.
 - Stress test: two passes instead of three, each step labelled "Pass 1 of 2 write" / "verify".
 - Menu order: Baseline (both), Directory, Speed test, Alignment check, Write stress test; then the
   rest (head exerciser, viewer, error scan, timed read, BAM, format, validate, DOS command); the
   1570/1571 entries stay on their own at the end.
-- The banner ("Rad Restoration 1541 Diagnostic v0.4") is on every page; page titles and content
+- The banner ("Rad Restoration 1541 Diagnostic v0.5") is on every page; page titles and content
   sit one row lower. To make room the error scan and alignment check put their verdict (Passed,
   Failed, Stopped) beside the result line, and the directory shows 19 entries a page.
 - LED test: shows ON, OFF, ON (about 2 s each) in the result column, then OK, instead of dots.

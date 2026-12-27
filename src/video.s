@@ -26,7 +26,42 @@ spin_i:    .res 1       ; spinner frame
 .segment "CODE"
 
 vid_init:
-        lda #$17                ; screen at $0400, lower-case chars
+        ; The lower-case character set is copied to RAM at $3800 so that screen code $5C (the
+        ; pound sign) can become a backslash, which the ROM set does not have; the spinner
+        ; needs it. Char ROM is only visible with I/O off ($01 = $33).
+        lda $01
+        pha
+        lda #$33
+        sta $01
+        ldx #0
+@cp:    lda $D800,x
+        sta $3800,x
+        lda $D900,x
+        sta $3900,x
+        lda $DA00,x
+        sta $3A00,x
+        lda $DB00,x
+        sta $3B00,x
+        lda $DC00,x
+        sta $3C00,x
+        lda $DD00,x
+        sta $3D00,x
+        lda $DE00,x
+        sta $3E00,x
+        lda $DF00,x
+        sta $3F00,x
+        inx
+        bne @cp
+        pla
+        sta $01
+        ldx #7
+@bs:    lda backslash,x
+        sta $3800+$5C*8,x
+        eor #$FF                ; the reversed twin
+        sta $3800+$DC*8,x
+        dex
+        bpl @bs
+        lda #$1E                ; screen at $0400, characters at $3800
         sta VIC_D018
         lda #$1B                ; text mode, 25 rows, display on
         sta VIC_D011
@@ -214,7 +249,7 @@ vid_dot:
         rts
 
 ; A spinner in the cell at the cursor (the cursor does not move): each call shows the next
-; of four quarter blocks going round. Like the dots it is erased by whatever is printed
+; of | / - \ going round. Like the dots it is erased by whatever is printed
 ; next. Preserves A, X, Y.
 vid_spin:
         pha
@@ -247,7 +282,8 @@ vid_spin:
         tax
         pla
         rts
-spin_glyph: .byte $7E, $7C, $6C, $7B    ; top left, top right, bottom right, bottom left
+spin_glyph: .byte $5D, $2F, $2D, $5C    ; | / - \ (the backslash is the patched code $5C)
+backslash:  .byte $00, $40, $20, $10, $08, $04, $02, $00
 
 ; Blank the progress dots; the cursor goes back if it is still just after them.
 ; Preserves A, X, Y.

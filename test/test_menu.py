@@ -440,7 +440,7 @@ frames = []
 for _ in range(5):
     t.m.call(lbl['vid_spin'])
     frames.append(t.m.m[0x400 + 5 * 40 + 3])
-assert frames == [0x7C, 0x6C, 0x7B, 0x7E, 0x7C] and t.m.m[lbl['vid_col']] == 3, frames
+assert frames == [0x2F, 0x2D, 0x5C, 0x5D, 0x2F] and t.m.m[lbl['vid_col']] == 3, frames
 t.m.a = ord('X')
 t.m.call(lbl['vid_putc'])
 assert t.m.m[0x400 + 5 * 40 + 3] == 0x58 and t.m.m[0x400 + 5 * 40 + 4] != 0x7C, t.m.m[0x400 + 5 * 40 + 3]
