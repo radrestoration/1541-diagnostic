@@ -433,17 +433,32 @@ m.pc = 0x3000
 t.run_until(0x3007, limit=1_000_000)
 assert t.screen(raw=True)[21].endswith('X') and t.screen(raw=True)[22].startswith('YZ'), t.screen(raw=True)
 assert m.m[0x400 + 23 * 40:0x400 + 25 * 40] == bytes([ord('!')]) * 80
-# The spinner turns in the cell at the cursor without moving it, and what is printed next erases it.
+# The spinner turns one cell after the cursor (a gap after the text) without moving it, and
+# what is printed next erases it.
 t.m.m[lbl['vid_row']] = 5
 t.m.m[lbl['vid_col']] = 3
+t.m.m[lbl['spin_bs']] = 0x5C          # vid_charset sets this at start-up
 frames = []
+before = t.m.m[0x400 + 5 * 40 + 3]
 for _ in range(5):
     t.m.call(lbl['vid_spin'])
-    frames.append(t.m.m[0x400 + 5 * 40 + 3])
+    frames.append(t.m.m[0x400 + 5 * 40 + 4])
+assert t.m.m[0x400 + 5 * 40 + 3] == before     # the text cell is not touched
 assert frames == [0x2F, 0x2D, 0x5C, 0x5D, 0x2F] and t.m.m[lbl['vid_col']] == 3, frames
 t.m.a = ord('X')
 t.m.call(lbl['vid_putc'])
-assert t.m.m[0x400 + 5 * 40 + 3] == 0x58 and t.m.m[0x400 + 5 * 40 + 4] != 0x7C, t.m.m[0x400 + 5 * 40 + 3]
+assert t.m.m[0x400 + 5 * 40 + 3] == 0x58 and t.m.m[0x400 + 5 * 40 + 4] == 0x20, t.m.m[0x400 + 5 * 40 + 3]
+# The drive probe's spinner follows "Scanning units 8-11" (19 characters) by exactly one space.
+for i, ch in enumerate("Scanning units 8-11"):
+    t.m.m[0x400 + 24 * 40 + i] = ord(ch)
+t.m.m[0x400 + 24 * 40 + 19] = 0x20
+t.m.m[0x400 + 24 * 40 + 20] = 0x20
+t.m.m[0x400 + 24 * 40 + 21] = 0x20
+t.m.m[lbl['vid_row']] = 3
+t.m.m[lbl['vid_col']] = 7
+t.m.call(lbl['probe_spin'])
+assert t.m.m[0x400 + 24 * 40 + 19] == 0x20 and t.m.m[0x400 + 24 * 40 + 20] in (0x2F, 0x2D, 0x5C, 0x5D)
+assert t.m.m[0x400 + 24 * 40 + 21] == 0x20 and t.m.m[lbl['vid_row']] == 3 and t.m.m[lbl['vid_col']] == 7
 print('PASS spinner')
 print('PASS inline text remains intact when scrolling during printing')
 
@@ -1798,7 +1813,7 @@ if True:  # the remaining checks cover the overlay-based screens
     assert moves == [0xa2] + [2] * 34 + [0xa2], moves
     assert [call for call in calls if call[0] == 'initialize'] == [('initialize',)] * 2
     runs = [call for call in calls if call[0] in ('run', 'exec')]
-    assert len(runs) == 36 and all(call[2:4] == (6, 29) for call in runs)
+    assert len(runs) == 36 and all(call[2:4] == (4, 29) for call in runs)
     assert [call[0] for call in runs] == ['run'] + ['exec'] * 35     # uploaded once
     assert s.screen()[20].startswith(' 3 bad tracks') and s.screen()[20].endswith(' Failed'), s.screen()
     assert cell(9)[0].rstrip() == ' 9 no header', cell(9)

@@ -4,10 +4,10 @@
 `## vX.Y.Z[-rcN]` section below as the GitHub release notes, so add the section
 (heading plus text) before publishing. Keep unreleased work under `## Unreleased`.
 
-## v0.5.0 - 2026-12-27
+## v0.5.0 - 2026-12-30
 
-Fourth release (there is no v0.3 or v0.4; the notes cover everything since v0.2.0). The
-stress test is now on its own, F is our own track-by-track format, and failures say much more about what went wrong. As before it is tested on a 6502
+The stress test is now on its own, F is our own track-by-track format, and failures 
+say much more about what went wrong. As before it is tested on a 6502
 simulator and in VICE; treat real-drive results as observations rather than verdicts.
 
 ### New
@@ -66,6 +66,9 @@ simulator and in VICE; treat real-drive results as observations rather than verd
   no longer depend on whatever zone DOS last used (a wrong zone left only the raw-block path, which
   could give 150 RPM or very high figures on a real disk). Raw-block readings of two turns are no
   longer accepted.
+- New colours: a blue screen with a black border, with lighter reds, greens and greys to suit.
+- Alignment check is quicker (a shorter wait on each track), and its spinner sits at the end of
+  the "Any key stops" line.
 - While the drives are probed (start-up and P) the border is light grey and a spinner turns at the
   end of "Scanning units 8-11" on the status line, so a slow probe does not look like a hang. The
   border is black again afterwards.
@@ -90,7 +93,11 @@ simulator and in VICE; treat real-drive results as observations rather than verd
 
 ### Known issues
 
+- Alignment counts positions from the track 18 that DOS finds, so a head that is a whole track
+  out still reads each track as itself.
 - Stray progress dots after stopping Alignment early, seen on one real drive.
+- Seen once on real hardware (the EasyFlash image on a Kung Fu Flash), after a format: the speed
+  test page in the wrong character set and colours. Not reproduced; the cause is not known.
 - The 2% fast-motor allowance and the timing of F have not been checked on real drives.
 - In VICE, K, Z and the stress test on a write-protected image show 21 (read error)
   where a real drive should say 26 (write protect).

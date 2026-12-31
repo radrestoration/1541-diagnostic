@@ -278,7 +278,13 @@ channel on exit or drive change; a first version sent `I` and raw jobs, which lo
 like a format to the user.
 
 **Alignment.** DOS initializes and reads 18/0 (disk ID, head position known). From then
-until the end only the `align` payload moves the head: `DRV_RESULT+15` ($078F) is the
+until the end only the `align` payload moves the head. Positions are counted from DOS's
+track 18. DOS finds 18 by its headers, so a head a whole track out still shows Rd = track: open problem.
+Tried and rejected (2026-12-29): counting from the head stop after a bump (92 or 44 half-steps, phase 0).
+On the user's aligned 1541 it read one track low from track 2 on where Jani's cartridge read Rd = track,
+and Jani's does not bang the head. It does return the head to track 1, without banging (user). How it gets
+its reference is not known (clean room: do not look). The user accepted the present behaviour (2026-12-30).
+The payload: `DRV_RESULT+15` ($078F) is the
 number of half-steps (bit 7 outward), the payload sets the speed zone, turns the motor on
 (0.5 s spin-up if it was off), steps, samples up to 16 headers at the centre and half a
 track inward, and leaves the head at the centre. At the end or on stop it is run back to

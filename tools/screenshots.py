@@ -51,7 +51,7 @@ SHOTS = [
     ("head-used", "H: after F1, F5, F7, F6", [("H", "head_loop"), (F1, "head_loop"),
                   (F5, "head_loop"), (F7, "head_loop"), (F6, "head_loop")]),
     ("head-knock", "H: K, reverse knock", [("H", "head_loop"), ("K", "head_loop")]),
-    ("speed", "S: speed test", done((("f 8:1c00 8:1c00 44",), None), ("S", "drv_run_exec"), (None, "drv_run_exec"),
+    ("speed", "S: speed test", done(("S", "drv_run_exec"), (("f 8:1c00 8:1c00 44",), None), (None, "drv_run_exec"),
                   (None, "drv_run_exec"), (None, "drv_run_exec"), (" ", "speed_keys"))),
     ("viewer", "V: sector viewer", [("V", "sector_loop"), ("R", "sector_loop")]),
     ("scan", "E: error scan", done(("E", "scan_wait"))),

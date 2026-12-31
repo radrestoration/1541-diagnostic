@@ -3,7 +3,7 @@
 .include "../inc/hw.inc"
 
 .export vid_init, vid_cls, vid_putc, vid_pstr, vid_bol, vid_hex, vid_nl, vid_goto, vid_clrline
-.export vid_dec8, vid_dot, vid_undot, vid_spin
+.export vid_dec8, vid_dot, vid_undot, vid_spin, vid_charset, vid_charset_rom, spin_bs
 .exportzp vid_row, vid_col, vid_color, vid_top, vid_rev
 
 .segment "ZEROPAGE"
@@ -22,47 +22,12 @@ dot_row:   .res 1
 dot_col:   .res 1
 tmp3:      .res 1
 spin_i:    .res 1       ; spinner frame
+spin_bs:   .res 1       ; the fourth frame: a backslash, or a star on the ROM character set
 
 .segment "CODE"
 
 vid_init:
-        ; The lower-case character set is copied to RAM at $3800 so that screen code $5C (the
-        ; pound sign) can become a backslash, which the ROM set does not have; the spinner
-        ; needs it. Char ROM is only visible with I/O off ($01 = $33).
-        lda $01
-        pha
-        lda #$33
-        sta $01
-        ldx #0
-@cp:    lda $D800,x
-        sta $3800,x
-        lda $D900,x
-        sta $3900,x
-        lda $DA00,x
-        sta $3A00,x
-        lda $DB00,x
-        sta $3B00,x
-        lda $DC00,x
-        sta $3C00,x
-        lda $DD00,x
-        sta $3D00,x
-        lda $DE00,x
-        sta $3E00,x
-        lda $DF00,x
-        sta $3F00,x
-        inx
-        bne @cp
-        pla
-        sta $01
-        ldx #7
-@bs:    lda backslash,x
-        sta $3800+$5C*8,x
-        eor #$FF                ; the reversed twin
-        sta $3800+$DC*8,x
-        dex
-        bpl @bs
-        lda #$1E                ; screen at $0400, characters at $3800
-        sta VIC_D018
+        jsr vid_charset
         lda #$1B                ; text mode, 25 rows, display on
         sta VIC_D011
         lda #$C8                ; 40 columns (bit3), no multicolour, no scroll
@@ -248,7 +213,70 @@ vid_dot:
 @r:     pla
         rts
 
-; A spinner in the cell at the cursor (the cursor does not move): each call shows the next
+; The lower-case character set is copied to RAM at $3800 so that screen code $5C (the pound
+; sign) can become a backslash, which the ROM set does not have; the spinner needs it. Char ROM
+; is only visible with I/O off ($01 = $33). The C64 RAM test overwrites $3800, so it runs on
+; the ROM set (vid_charset_rom) and the RAM set is rebuilt afterwards. Preserves nothing.
+vid_charset:
+.ifdef ROM16
+        lda $01                 ; the boot stub has set the port up already
+        pha
+.else
+        lda #$37                ; the cartridge starts with the port direction register at 0, where
+        sta $01                 ; writes to $01 do nothing: set the latch, then the outputs
+        lda #$2F
+        sta $00
+.endif
+        lda #$33
+        sta $01
+        ldx #0
+@cp:    lda $D800,x
+        sta $3800,x
+        lda $D900,x
+        sta $3900,x
+        lda $DA00,x
+        sta $3A00,x
+        lda $DB00,x
+        sta $3B00,x
+        lda $DC00,x
+        sta $3C00,x
+        lda $DD00,x
+        sta $3D00,x
+        lda $DE00,x
+        sta $3E00,x
+        lda $DF00,x
+        sta $3F00,x
+        inx
+        bne @cp
+.ifdef ROM16
+        pla
+.else
+        lda #$37
+.endif
+        sta $01
+        ldx #7
+@bs:    lda backslash,x
+        sta $3800+$5C*8,x
+        eor #$FF                ; the reversed twin
+        sta $3800+$DC*8,x
+        dex
+        bpl @bs
+        lda #$5C
+        sta spin_bs
+        lda #$1E                ; screen at $0400, characters at $3800
+        sta VIC_D018
+        rts
+
+; Back to the ROM character set (no backslash: the spinner shows a star instead).
+vid_charset_rom:
+        lda #$17                ; screen at $0400, lower-case chars
+        sta VIC_D018
+        lda #$2A
+        sta spin_bs
+        rts
+
+; A spinner in the cell after the one at the cursor (the cursor does not move; a gap of one
+; keeps it off the text): each call shows the next
 ; of | / - \ going round. Like the dots it is erased by whatever is printed
 ; next. Preserves A, X, Y.
 vid_spin:
@@ -258,8 +286,12 @@ vid_spin:
         pha
         tya
         pha
-        lda vid_col
-        sta dot_col
+        lda vid_col             ; one cell on from the cursor, so there is a space after the text
+        beq :+
+        cmp #39
+        bcs :+
+        adc #1                  ; (carry is clear)
+:       sta dot_col
         lda vid_row
         sta dot_row
         lda #1
@@ -271,9 +303,12 @@ vid_spin:
         and #3
         sta spin_i
         tax
-        ldy vid_col
+        ldy dot_col
         lda spin_glyph,x
-        sta (dp),y
+        cpx #3
+        bne :+
+        lda spin_bs
+:       sta (dp),y
         lda vid_color
         sta (sp),y
         pla

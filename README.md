@@ -170,7 +170,8 @@ runs, so the display refreshes about once a second.
 with a readable track 18. Starts at once, drawing all 35 tracks in two columns
 (`Tr Rd On% Btw%`) and filling each row in as it is read; any key stops it. DOS only
 reads track 18: after that the cartridge steps the head itself, so unreadable tracks do
-not lose the position, and returns it to track 18 at the end. *Rd* is the track number
+not lose the position. The head returns to track 18 at the end. Positions are counted from where
+DOS found track 18, so a head that is a whole track out is not shown by this table. *Rd* is the track number
 in the headers found there, of any disk ID (green when it matches); *On%* is headers
 with the right track and this disk's ID among candidate headers at the track centre;
 *Btw%* the same half a track inward (best near 0; nothing readable there counts as 0).

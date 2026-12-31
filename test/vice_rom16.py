@@ -26,8 +26,11 @@ with tempfile.TemporaryDirectory(prefix="vice-rom16-") as directory:
         return v.execute(tmp, name, steps, reads, image, timeout=timeout, program=ROM)
 
     # baseline: boot, resident unpacked, C64 RAM test, RAM-test chunk, drive checks
-    r = run("baseline", [("B", "bl_wait")], {"nfail": 1, "easy_ram_ok": 1})
+    v.labels["charset"] = 0x3800
+    r = run("baseline", [("B", "bl_wait")], {"nfail": 1, "easy_ram_ok": 1, "charset": 2048})
     assert r["nfail"] == b"\0" and r["easy_ram_ok"] == b"\1", r
+    cs = r["charset"]   # the RAM test overwrites $3800: the RAM character set must be rebuilt
+    assert cs[0x20 * 8:0x21 * 8] == bytes(8) and cs[0x5C * 8:0x5D * 8] == bytes.fromhex("0040201008040200"), cs[:64]
     print("PASS 16 KB ROM: boot and no-disk baseline", flush=True)
     # main overlay
     r = run("alignment", [("A", "alignment_wait")], {"align_done": 1}, timeout=600)

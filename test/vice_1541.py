@@ -94,9 +94,13 @@ def main():
                         "-write", str(seed), "HELLO"], check=True, stdout=subprocess.PIPE)
         original = digest(image)
 
+        labels["charset"] = 0x3800
         result = execute(tmp, "baseline", [("B", "bl_wait")],
-                         {"nfail": 1, "easy_ram_ok": 1}, image)
+                         {"nfail": 1, "easy_ram_ok": 1, "charset": 2048}, image)
         assert result["nfail"] == b"\0" and result["easy_ram_ok"] == b"\1", result
+        # the RAM test overwrites $3800: the RAM character set must have been rebuilt
+        cs = result["charset"]
+        assert cs[0x20 * 8:0x21 * 8] == bytes(8) and cs[0x5C * 8:0x5D * 8] == bytes.fromhex("0040201008040200"), cs[:64]
         print("PASS baseline: no failures, C64 RAM and drive tests completed", flush=True)
 
         result = execute(tmp, "baseline-disk", [("R", "bl_wait")],
@@ -127,8 +131,9 @@ def main():
                        "sector_state": 1, "sector_data": 256, "n_rel": 1, "tot_valid": 2,
                        "tot_sync": 2}
         # The drive's speed zone follows DOS's last seek, and a reset leaves it at 3 whatever
-        # track the head is on: put in what DOS would have set for track 18 (zone 2).
-        run_a_while = [(("f 8:1c00 8:1c00 44",), "menu_wait"), ("S", "drv_run_exec")] + [(None, "drv_run_exec")] * 5 + [(" ", "speed_keys")]
+        # track the head is on: put in what DOS would have set for track 18 (zone 2) once the first payload
+        # is about to run (a poke at start-up can be overwritten by the drive's own boot).
+        run_a_while = [("S", "drv_run_exec"), (("f 8:1c00 8:1c00 44",), None)] + [(None, "drv_run_exec")] * 5 + [(" ", "speed_keys")]
         for rpm in (30000, 27000, 31400):
             result = execute(tmp, "speed-%d" % rpm,
                              run_a_while + [("Q", "menu_wait"), ("V", "sector_loop"),

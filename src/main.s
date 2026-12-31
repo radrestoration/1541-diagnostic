@@ -15,7 +15,7 @@
 .include "../inc/drive.inc"
 
 .include "../inc/print.inc"
-.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline, vid_dot, vid_undot, vid_spin
+.import vid_init, vid_cls, vid_putc, vid_pstr, vid_hex, vid_nl, vid_bol, vid_goto, vid_dec8, vid_clrline, vid_dot, vid_undot, vid_spin, vid_charset, vid_charset_rom
 .importzp vid_row, vid_col, vid_color, vid_top, vid_rev
 .import iec_init, iec_lines, iec_delay_ms
 .importzp iec_err, timer_bad
@@ -941,13 +941,14 @@ scan:
         sta VIC_BORDER
         rts
 
+        .export probe_spin
 ; One step of the spinner at the end of "Scanning units 8-11" on the status line.
 probe_spin:
         lda vid_row
         pha
         lda vid_col
         pha
-        lda #20
+        lda #19                 ; just after the text: vid_spin leaves the space
         ldx #24
         stx vid_row
         sta vid_col
@@ -1095,7 +1096,11 @@ run_baseline:
         lda #0
         sta easy_ram_ok
         PRINTC C_GREY, " C64 RAM"
+        jsr vid_charset_rom     ; the test overwrites the RAM character set
         jsr c64_ramtest
+        php
+        jsr vid_charset
+        plp
         bcc @ramok
         jsr res_fail
         PRINTC C_RED, "  $"

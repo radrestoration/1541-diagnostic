@@ -17,7 +17,7 @@
 .import select_return_wait, print_buffers_busy, buffers_ready, head_unknown_comm, print_quit_prompt, res_ok, res_fail_text
 .import tod_reset
 .import vid_pstr, vid_putc, vid_hex, vid_dec8, vid_nl, vid_bol, vid_goto, vid_clrline
-.importzp vid_color
+.importzp vid_color, vid_col
 .import drv_open15, drv_close_all, drv_poke, drv_init_disk, drv_write, drv_job, drv_read, drv_command, drv_wait_status, drv_run, drv_run_exec
 .import iec_listen, iec_second, iec_out_eoi, iec_unlisten, iec_talk, iec_tksa, iec_in, iec_untalk, iec_abort
 .importzp iec_eoi
@@ -105,6 +105,7 @@ align_percent_value: .res 1
 align_percent_flag: .res 1
 align_percent_kind: .res 1
 align_scratch: .res 1
+align_msgcol: .res 1             ; where the hint on row 20 ends: the spinner goes there
 fmt_bad: .res 1                 ; tracks that failed
 fmt_first: .res 1               ; the first of them, with its status and sector
 fmt_stat: .res 1
@@ -1069,6 +1070,8 @@ alignment_check:
         bne @release
         jsr align_msgs
         PRINT {" ", X_STOPS}
+        lda vid_col
+        sta align_msgcol
         lda #1
         sta track
 alignment_table_next:
@@ -1173,7 +1176,7 @@ align_sample:
         bcs @comm
         DRV_WRITE align_params, DRV_PARAM, 4
         bcs @comm
-        RUN_SET align_payload, align_payload_end, $0400, 6, 29
+        RUN_SET align_payload, align_payload_end, $0400, 4, 29
         lda align_loaded        ; nothing else uses $0400: upload only once
         bne @again
         jsr drv_run
@@ -1238,9 +1241,11 @@ align_msgs:
 align_dots:
         COLOR C_GREY
         lda #0
-        ldx #22
+        ldx #20
         jsr vid_goto
-        jmp vid_clrline
+        lda align_msgcol        ; the spinner follows the hint on its own line
+        sta vid_col
+        rts
 
 ; X = track index 0-34: left column holds tracks 1-18, right column 19-35.
 align_goto:
